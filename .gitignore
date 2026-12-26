@@ -1,0 +1,27 @@
+# Données d'exécution locales et médias de l'utilisateur
+/poste/
+/work/
+/moteur/machine.json
+/moteur/protection.json
+*.vdi
+*.vmdk
+*.vhd*
+*.iso
+*.viso
+*.ova
+*.ovf
+*.vbox*
+*.nvram
+*.sav
+*.exe
+*.pdb
+*.log
+*.dpapi
+*.key
+*.pem
+.env*
+node_modules/
+**/Unattended-*
+**/Autounattend.xml
+**/Snapshots/
+**/Logs/
