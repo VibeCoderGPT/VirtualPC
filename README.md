@@ -2,7 +2,13 @@
 
 Une télécommande Windows en français pour garder un deuxième PC à portée de main. VirtualPC s’appuie sur une installation locale de VirtualBox. Ce dépôt contient le code de l’interface, de la ligne de commande et du serveur MCP.
 
-## Essayer les cinq interfaces
+## Ouvrir Solo
+
+L’application principale est **VirtualPC.exe**. Lance-la puis sélectionne **Démarrer** ou **Reprendre** pour afficher Windows 11. **Options** donne accès au lancement en arrière-plan et aux réglages du PC. **Nouveau PC** prépare une machine à partir d’un fichier ISO. Consulte le [guide Solo](moteur/solo/README.md) pour les instantanés et la compilation.
+
+![Interface de VirtualPC Solo, rendu hors écran de l’application Windows](illustrations/solo.png)
+
+## Essayer les cinq maquettes
 
 Ouvre **[VirtualPC.html](VirtualPC.html)** dans un navigateur. Le fichier contient ses polices et ses illustrations. Les touches **1 à 5** changent de vue. Les PC et toutes les commandes de cette page sont simulés. Rien n’est transmis à VirtualBox.
 
@@ -31,9 +37,10 @@ node moteur/virtualpc.mjs diagnostic
 node moteur/virtualpc.mjs liste
 ```
 
-Choisis une machine dédiée, puis suis les [instructions d’association](moteur/README.md). Pour compiler Mini, lance ensuite la commande suivante dans le dossier du projet.
+Choisis une machine dédiée, puis suis les [instructions d’association](moteur/README.md). Pour compiler Solo et la variante Mini, lance ensuite ces deux commandes depuis la racine du projet.
 
 ```powershell
+.\moteur\solo\build.ps1
 .\moteur\mini\build.ps1
 ```
 
@@ -44,7 +51,7 @@ Les ordinateurs virtuels et les supports d’installation restent sur l’ordina
 Les tests du moteur simulent les changements d’état. Ils n’agissent sur aucune machine. Les tests d’interface utilisent Chrome installé localement. Les captures de contrôle restent dans `work/captures`.
 
 ```powershell
-node --test moteur/virtualpc.test.mjs
+node --test moteur/virtualpc.test.mjs moteur/solo/postes.test.mjs
 Set-Location interface
 npm.cmd ci --ignore-scripts
 npm.cmd run build

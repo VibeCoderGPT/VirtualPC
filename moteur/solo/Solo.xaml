@@ -1,0 +1,205 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Background="#F5F7FA" UseLayoutRounding="True"
+      TextElement.FontFamily="Segoe UI" TextElement.Foreground="#19191B" TextElement.FontSize="15"
+      TextOptions.TextFormattingMode="Display">
+  <Grid.Resources>
+    <Style TargetType="Button" x:Key="Plain">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="#535B63"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Height" Value="44"/>
+      <Setter Property="Padding" Value="13,0"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid>
+              <Border Background="{TemplateBinding Background}" CornerRadius="10"/>
+              <Border x:Name="Tint" CornerRadius="10"/>
+              <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Tint" Property="Background" Value="#0D142030"/>
+                <Setter Property="Foreground" Value="#19191B"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Tint" Property="Background" Value="#1A142030"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Tint" Property="BorderBrush" Value="#227BCF"/>
+                <Setter TargetName="Tint" Property="BorderThickness" Value="2"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="Button" x:Key="Sys" BasedOn="{StaticResource Plain}">
+      <Setter Property="Width" Value="42"/>
+      <Setter Property="Height" Value="36"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Cursor" Value="Arrow"/>
+    </Style>
+    <Style TargetType="Button" x:Key="Row" BasedOn="{StaticResource Plain}">
+      <Setter Property="Foreground" Value="#19191B"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Height" Value="64"/>
+      <Setter Property="Padding" Value="10,0"/>
+      <Setter Property="FontSize" Value="15"/>
+    </Style>
+    <Style TargetType="Path" x:Key="Line">
+      <Setter Property="Stroke" Value="#424B55"/>
+      <Setter Property="StrokeThickness" Value="1.55"/>
+      <Setter Property="StrokeLineJoin" Value="Round"/>
+      <Setter Property="StrokeStartLineCap" Value="Round"/>
+      <Setter Property="StrokeEndLineCap" Value="Round"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+    </Style>
+    <Style TargetType="TextBlock" x:Key="Hint">
+      <Setter Property="FontWeight" Value="Normal"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Margin" Value="0,2,0,0"/>
+      <Setter Property="Foreground" Value="#606770"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+  </Grid.Resources>
+  <Grid.RowDefinitions>
+    <RowDefinition Height="62"/>
+    <RowDefinition Height="*"/>
+  </Grid.RowDefinitions>
+  <Border Background="White" BorderBrush="#DFE1E4" BorderThickness="0,0,0,1">
+    <DockPanel Margin="25,0,12,0">
+      <StackPanel x:Name="WindowButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="Reduce" Style="{StaticResource Sys}" ToolTip="Réduire" AutomationProperties.Name="Réduire">
+          <Path Style="{StaticResource Line}" Data="M0,0 H12" StrokeThickness="1.3"/>
+        </Button>
+        <Button x:Name="Maximize" Style="{StaticResource Sys}" ToolTip="Agrandir" AutomationProperties.Name="Agrandir">
+          <Path x:Name="SizeIcon" Style="{StaticResource Line}" Data="M1,1 H12 V12 H1 Z" StrokeThickness="1.3"/>
+        </Button>
+        <Button x:Name="Quit" Style="{StaticResource Sys}" ToolTip="Fermer VirtualPC" AutomationProperties.Name="Fermer">
+          <Path Style="{StaticResource Line}" Data="M1,1 L12,12 M12,1 L1,12" StrokeThickness="1.3"/>
+        </Button>
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <Grid Width="30" Height="28" Margin="0,2,10,0">
+          <Rectangle VerticalAlignment="Top" Width="30" Height="22" RadiusX="5.5" RadiusY="5.5" Fill="#19191B"/>
+          <Path Margin="12,6,0,0" Fill="White" Data="M0,1 Q0,-.5 1.5,.2 L8,4 Q9.5,5 8,6 L1.5,10 Q0,10.5 0,9Z"/>
+          <Rectangle VerticalAlignment="Bottom" Width="13" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="#19191B"/>
+        </Grid>
+        <TextBlock FontWeight="Bold" FontSize="21" VerticalAlignment="Center">VirtualPC</TextBlock>
+      </StackPanel>
+    </DockPanel>
+  </Border>
+  <Grid Grid.Row="1" x:Name="Body" Margin="16,10,16,12">
+    <StackPanel x:Name="Controls" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <Viewbox x:Name="Monitor" Width="490" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality">
+        <Canvas Width="500" Height="344" UseLayoutRounding="False">
+          <Path Canvas.Top="290" Fill="#C6CBD1" Data="M201,0 H299 L304,34 H196 Z"/>
+          <Path Canvas.Top="290" Fill="#AEB4BC" Data="M201,0 H299 L300.5,10 H199.5 Z"/>
+          <Path Canvas.Top="290" Fill="#D8DCE1" Data="M196,34 H304 L330,46 Q333,47 333,49 H167 Q167,47 170,46 Z"/>
+          <Path Canvas.Top="290" Fill="#A1A9B5" Data="M167,49 H333 Q333,54 327,54 H173 Q167,54 167,49 Z"/>
+          <Rectangle Fill="#181A1D" RadiusX="19" RadiusY="19" Width="500" Height="290.5"/>
+          <Rectangle x:Name="Screen" Canvas.Left="9" Canvas.Top="9" Width="482" Height="271.125" RadiusX="10" RadiusY="10"/>
+          <Rectangle x:Name="Light" Canvas.Left="481" Canvas.Top="284" Width="3.6" Height="1.9" RadiusX=".9" RadiusY=".9" Fill="#9DA4AF"/>
+        </Canvas>
+      </Viewbox>
+      <Button x:Name="Library" Style="{StaticResource Plain}" HorizontalAlignment="Center"
+              Margin="0,26,0,0" FontSize="30" Height="48" FontWeight="SemiBold" Foreground="#19191B"
+              ToolTip="Voir mes PC" AutomationProperties.Name="Windows 11, voir mes PC">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock>Windows 11</TextBlock>
+          <Path Margin="12,5,0,0" Style="{StaticResource Line}" Data="M0,0 L5,5 10,0"/>
+        </StackPanel>
+      </Button>
+      <StackPanel Orientation="Horizontal" Margin="0,4,0,0" HorizontalAlignment="Center">
+        <Ellipse x:Name="Dot" Width="8" Height="8" Fill="#93979C" Margin="0,2,8,0"/>
+        <TextBlock x:Name="Status" Foreground="#596068" FontSize="15">Vérification…</TextBlock>
+      </StackPanel>
+      <TextBlock x:Name="Note" Visibility="Collapsed" TextAlignment="Center" HorizontalAlignment="Center"
+                 Margin="0,9,0,0" FontSize="13.5" Foreground="#95351C" MaxWidth="390" TextWrapping="Wrap"/>
+      <Button x:Name="Primary" Width="228" Height="54" FontSize="18" FontWeight="SemiBold" Foreground="White"
+              Background="#17181A" Cursor="Hand" Margin="0,26,0,0" IsEnabled="False" FocusVisualStyle="{x:Null}">
+        <Button.Template>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Shell" Background="{TemplateBinding Background}" CornerRadius="27">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Shell" Property="Background" Value="#323438"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Shell" Property="Background" Value="#050608"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Shell" Property="BorderBrush" Value="#3189EA"/>
+                <Setter TargetName="Shell" Property="BorderThickness" Value="3"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".62"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Button.Template>
+        <StackPanel Orientation="Horizontal">
+          <Path x:Name="ActionIcon" VerticalAlignment="Center" Fill="White" Margin="0,2,11,0"/>
+          <TextBlock x:Name="ActionText">Connexion…</TextBlock>
+        </StackPanel>
+      </Button>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+        <Button x:Name="New" Style="{StaticResource Plain}" AutomationProperties.Name="Nouveau PC">
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource Line}" Data="M0,6 H12 M6,0 V12" Margin="0,2,9,0"/>
+            <TextBlock>Nouveau PC</TextBlock>
+          </StackPanel>
+        </Button>
+        <Button x:Name="Options" Style="{StaticResource Plain}" Margin="6,0,0,0" AutomationProperties.Name="Options">
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource Line}" Margin="0,2,9,0" StrokeThickness="1.35"
+                  Data="M0,3 H3 M7,3 H14 M0,11 H7 M11,11 H14 M3,3 A2,2 0 1 1 7,3 A2,2 0 1 1 3,3 M7,11 A2,2 0 1 1 11,11 A2,2 0 1 1 7,11"/>
+            <TextBlock>Options</TextBlock>
+          </StackPanel>
+        </Button>
+      </StackPanel>
+    </StackPanel>
+  </Grid>
+  <Grid x:Name="Shade" Grid.RowSpan="2" Visibility="Collapsed" Background="#50131820" KeyboardNavigation.TabNavigation="Cycle">
+    <Border x:Name="OptionSheet" Background="White" BorderBrush="#DFE1E4" BorderThickness="1"
+            Margin="16" MaxWidth="408" Padding="20" CornerRadius="20" VerticalAlignment="Center">
+      <StackPanel>
+        <DockPanel Margin="10,0,0,12">
+          <Button x:Name="Back" DockPanel.Dock="Right" Style="{StaticResource Sys}" ToolTip="Fermer" AutomationProperties.Name="Fermer les options">
+            <Path Style="{StaticResource Line}" Data="M1,1 L13,13 M13,1 L1,13"/>
+          </Button>
+          <TextBlock FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center">Options de Windows 11</TextBlock>
+        </DockPanel>
+        <Button x:Name="Secondary" Style="{StaticResource Row}">
+          <DockPanel>
+            <Path x:Name="SecondaryIcon" Width="24" Style="{StaticResource Line}" Margin="0,0,8,0"/>
+            <StackPanel><TextBlock x:Name="SecondaryText"/><TextBlock x:Name="SecondaryHint" Style="{StaticResource Hint}"/></StackPanel>
+          </DockPanel>
+        </Button>
+        <Button x:Name="Save" Style="{StaticResource Row}" AutomationProperties.Name="Sauvegarder la session">
+          <DockPanel>
+            <Path Width="24" Style="{StaticResource Line}" Margin="0,0,8,0" Data="M1,1 H13 L17,5 V17 H1 Z M5,1 V7 H12 V1 M5,17 V11 H13 V17"/>
+            <StackPanel><TextBlock>Sauvegarder la session</TextBlock><TextBlock Style="{StaticResource Hint}">Met le PC en veille et libère la mémoire.</TextBlock></StackPanel>
+          </DockPanel>
+        </Button>
+        <Button x:Name="Settings" Style="{StaticResource Row}" AutomationProperties.Name="Réglages du PC">
+          <DockPanel>
+            <Path Width="24" Style="{StaticResource Line}" Margin="0,0,8,0" Data="M1,1 H17 V13 H1 Z M9,13 V17 M5,17 H13"/>
+            <StackPanel><TextBlock>Réglages du PC</TextBlock><TextBlock Style="{StaticResource Hint}">Mémoire, processeurs et instantanés</TextBlock></StackPanel>
+          </DockPanel>
+        </Button>
+        <Border Height="1" Background="#E7E9EC" Margin="10,7"/>
+        <Button x:Name="Refresh" Height="42" Style="{StaticResource Row}" AutomationProperties.Name="Actualiser l’état">
+          <DockPanel>
+            <Path Width="24" Style="{StaticResource Line}" Margin="0,0,8,0" Data="M2,9 A7.5,7.5,0,1,1,4,15 M2,3 V9 H8"/>
+            <TextBlock>Actualiser l’état</TextBlock>
+          </DockPanel>
+        </Button>
+      </StackPanel>
+    </Border>
+  </Grid>
+</Grid>
