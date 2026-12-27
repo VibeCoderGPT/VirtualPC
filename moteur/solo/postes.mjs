@@ -60,6 +60,11 @@ function resources({ ram, cpu }, windows) {
   return ['--memory', String(ram * 1024), '--cpus', String(cpu)];
 }
 
+function confirmResources(data, { ram, cpu }) {
+  requireThat(Number(data.memory) === ram * 1024 && Number(data.cpus) === cpu,
+    'Ressources non confirmées. Vérifiez les réglages dans VirtualBox.');
+}
+
 function snapshotName() {
   const now = new Date();
   const two = n => String(n).padStart(2, '0');
@@ -81,14 +86,31 @@ function fields(raw, pattern) {
 
 function snapshots(raw) {
   if (raw.trim() === noSnapshots) return [];
-  const data = fields(raw, /^Snapshot(?:Name|UUID)(?:-\d+)*$/);
+  const { CurrentSnapshotUUID, ...data } = fields(raw, /^(?:Snapshot(?:Name|UUID)(?:-\d+)*|CurrentSnapshotUUID)$/);
   const keys = Object.keys(data).filter(k => k.startsWith('SnapshotUUID'));
   requireThat(keys.length && keys.length * 2 === Object.keys(data).length, 'Liste des instantanés illisible.');
-  return keys.map(k => {
+  const nameCount = new Map();
+  const ids = new Set();
+  const entries = keys.map(k => {
+    const id = uuid(data[k]);
     const name = data[k.replace('UUID', 'Name')];
     requireThat(name, 'Instantané sans nom.');
-    return { id: uuid(data[k]), name };
+    requireThat(!ids.has(id), 'Plusieurs instantanés ont le même identifiant.');
+    ids.add(id);
+    nameCount.set(name, (nameCount.get(name) ?? 0) + 1);
+    return { id, name };
   });
+  // Le dialogue WPF affiche le nom et présélectionne le premier élément.
+  for (const entry of entries) {
+    if (nameCount.get(entry.name) > 1) entry.name += ' (' + entry.id + ')';
+  }
+  if (CurrentSnapshotUUID) {
+    const current = uuid(CurrentSnapshotUUID);
+    const index = entries.findIndex(entry => entry.id === current);
+    requireThat(index >= 0, 'Instantané courant absent de la liste.');
+    if (index > 0) entries.unshift(...entries.splice(index, 1));
+  }
+  return entries;
 }
 
 const beneath = (parent, path) => {
@@ -152,16 +174,19 @@ export function createSolo({ run = vbox, files = fs, root = project, newId = ran
     return data;
   }
 
-  async function secondaryInfo(id, creatingName) {
-    if (!creatingName) await local(registry(id));
-    const record = creatingName ? { id, name: creatingName } : await readJson(registry(id));
+  async function registeredName(id) {
+    await local(registry(id));
+    const record = await readJson(registry(id));
     requireThat(uuid(record?.id) === id, 'Ce PC ne figure pas dans la bibliothèque.');
-    const name = pcName(record.name);
+    return pcName(record.name);
+  }
+
+  async function secondaryInfo(id, name, creating = false) {
     const data = await inspect(id);
     requireThat(data.name === name && relative(config(id, name), data.CfgFile) === '',
       'La configuration ne correspond pas au PC secondaire.');
     await local(data.CfgFile);
-    if (creatingName) requireThat(data.VMState === 'poweroff', 'Création interrompue. Le PC a changé d’état.');
+    if (creating) requireThat(data.VMState === 'poweroff', 'Création interrompue. Le PC a changé d’état.');
     return data;
   }
 
@@ -178,11 +203,16 @@ export function createSolo({ run = vbox, files = fs, root = project, newId = ran
     for (const entry of entries) {
       if (!entry.isDirectory() || !uuidPattern.test(entry.name)) continue;
       const id = uuid(entry.name);
+      // Les dossiers sans enregistrement complet ne décrivent pas de PC créé par Solo.
+      const name = await registeredName(id).catch(() => null);
+      if (!name) continue;
       try {
-        const data = await secondaryInfo(id);
-        pcs.push({ id, name: data.name, state: data.VMState });
+        const data = await secondaryInfo(id, name);
+        if (['poweroff', 'saved'].includes(data.VMState)) checkIsolation(data);
+        pcs.push({ id, name, state: data.VMState });
       } catch {
-        // Une création incomplète ou un PC déplacé ne devient jamais une cible.
+        // Un PC connu mais indisponible reste visible, sans bouton d'ouverture actif.
+        pcs.push({ id, name, state: 'inaccessible' });
       }
     }
     return { pcs: pcs.sort((a, b) => a.name.localeCompare(b.name, 'fr-CA')) };
@@ -196,8 +226,10 @@ export function createSolo({ run = vbox, files = fs, root = project, newId = ran
     const limits = resources(request, windows);
     requireThat(typeof iso === 'string' && isAbsolute(iso) && !/[\x00-\x1f]/.test(iso) &&
       (process.platform !== 'win32' || /^[a-z]:[\\/][^:]*$/i.test(iso)) &&
-      extname(iso).toLowerCase() === '.iso' && (await files.stat(iso).catch(() => null))?.isFile(),
+      extname(iso).toLowerCase() === '.iso',
     'Choisissez un fichier ISO local existant.');
+    const media = await files.stat(iso).catch(() => null);
+    requireThat(media?.isFile() && media.size > 0, 'Choisissez un fichier ISO existant et non vide.');
     const machines = await run(['list', 'vms']);
     for (const line of machines.split(/\r?\n/)) {
       const existing = /^"(.*)"\s+\{[^}]+\}/.exec(line);
@@ -215,7 +247,7 @@ export function createSolo({ run = vbox, files = fs, root = project, newId = ran
       await run(['createvm', '--name', name, '--ostype', windows ? 'Windows11_64' : 'Ubuntu_64',
         '--uuid', id, '--basefolder', directory(id), '--register']);
       const configure = async args => {
-        await secondaryInfo(id, name);
+        await secondaryInfo(id, name, true);
         await run(args);
       };
       await configure(['modifyvm', id, ...limits, '--vram', '128', '--acpi', 'on', '--ioapic', 'on',
@@ -225,7 +257,10 @@ export function createSolo({ run = vbox, files = fs, root = project, newId = ran
         '--boot1', 'disk', '--boot2', 'dvd', '--boot3', 'none', '--boot4', 'none',
         ...Array.from({ length: 8 }, (_, i) => ['--nic' + (i + 1), 'none']).flat(),
         '--clipboard-mode', 'disabled', '--drag-and-drop', 'disabled', '--vrde', 'off']);
-      await configure(['storagectl', id, '--name', 'SATA', '--add', 'sata',
+      const configured = await secondaryInfo(id, name, true);
+      confirmResources(configured, request);
+      checkIsolation(configured);
+      await run(['storagectl', id, '--name', 'SATA', '--add', 'sata',
         '--controller', 'IntelAhci', '--portcount', '2', '--bootable', 'on']);
       await configure(['createmedium', 'disk', '--filename', disk, '--size', '81920',
         '--format', 'VDI', '--variant', 'Standard']);
@@ -234,7 +269,9 @@ export function createSolo({ run = vbox, files = fs, root = project, newId = ran
         await configure(['storageattach', id, '--storagectl', 'SATA', '--port', port,
           '--device', '0', '--type', type, '--medium', medium]);
       }
-      checkIsolation(await secondaryInfo(id, name));
+      const ready = await secondaryInfo(id, name, true);
+      checkIsolation(ready);
+      confirmResources(ready, request);
       await files.writeFile(registry(id), JSON.stringify({ id, name }) + '\n', { flag: 'wx', mode: 0o600 });
       return { id };
     } catch (e) {
@@ -251,10 +288,14 @@ export function createSolo({ run = vbox, files = fs, root = project, newId = ran
     const id = uuid(request.id);
     switch (action) {
       case 'launch': {
-        const data = await secondaryInfo(id);
+        const name = await registeredName(id);
+        const data = await secondaryInfo(id, name);
         checkIsolation(data);
         requireThat(['poweroff', 'saved'].includes(data.VMState), 'Le PC est déjà actif ou indisponible.');
         await run(['startvm', id, '--type', 'gui']);
+        const after = await secondaryInfo(id, name);
+        requireThat(['running', 'paused'].includes(after.VMState),
+          'Démarrage non confirmé. Vérifiez le PC dans VirtualBox.');
         return {};
       }
       case 'settings': {
@@ -262,14 +303,14 @@ export function createSolo({ run = vbox, files = fs, root = project, newId = ran
         const ram = Number(data.memory) / 1024;
         const cpu = Number(data.cpus);
         requireThat(ram > 0 && cpu > 0, 'Ressources indisponibles.');
-        return { ram, cpu, state: data.VMState, snapshots: await history(id) };
+        const points = await history(id);
+        await association(id);
+        return { ram, cpu, state: data.VMState, snapshots: points };
       }
       case 'save': {
         const data = await mainInfo(id, true);
         await run(['modifyvm', id, ...resources(request, /windows/i.test(data.ostype))]);
-        const after = await mainInfo(id);
-        requireThat(Number(after.memory) === request.ram * 1024 && Number(after.cpus) === request.cpu,
-          'Modification non confirmée. Vérifiez les réglages dans VirtualBox.');
+        confirmResources(await mainInfo(id), request);
         return {};
       }
       case 'snapshot':

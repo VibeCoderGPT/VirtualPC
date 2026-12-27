@@ -32,7 +32,7 @@ function fixture() {
     snapshots: 'SnapshotName="Installation"\r\nSnapshotUUID="' + snap + '"\r\n' +
       'SnapshotName-1="Dans \\"Solo\\""\r\nSnapshotUUID-1="' + child + '"\r\nCurrentSnapshotUUID="' + snap + '"',
     names: '"VirtualPC - Windows 11" {' + id + '}',
-    calls: [], dirs: [], record: undefined
+    calls: [], dirs: [], record: undefined, isoSize: 65536
   };
   const missing = () => { throw Object.assign(new Error('fichier absent'), { code: 'ENOENT' }); };
   const files = {
@@ -42,7 +42,7 @@ function fixture() {
       assert.equal(path, library);
       return [other, id, 'fichier'].map(name => ({ name, isDirectory: () => true }));
     },
-    async stat(path) { if (path !== iso) missing(); return { isFile: () => true }; },
+    async stat(path) { if (path !== iso) missing(); return { isFile: () => true, size: state.isoSize }; },
     async readFile(path) {
       const value = new Map([
         [join(root, 'moteur', 'machine.json'), state.selected],
@@ -71,9 +71,12 @@ function fixture() {
       state.duringHistory?.();
       return state.snapshots;
     }
-    if (args[0] === 'modifyvm' && args[1] === id) {
-      state.primary.memory = Number(flag(args, '--memory'));
-      state.primary.cpus = Number(flag(args, '--cpus'));
+    if (state.ignore === args[0]) return '';
+    if (args[0] === 'startvm') state.secondary.VMState = 'running';
+    if (args[0] === 'modifyvm') {
+      const data = args[1] === id ? state.primary : state.secondary;
+      data.memory = Number(flag(args, '--memory'));
+      data.cpus = Number(flag(args, '--cpus'));
     }
     return '';
   }
@@ -231,4 +234,81 @@ test('aucun démarrage sur le principal, une machine externe ou modifiée', asyn
     assert.equal((await m.send({ action: 'launch', id: other })).ok, false);
     assert.deepEqual(m.writes(), []);
   }
+});
+
+test('un ISO vide échoue avant toute création de fichier ou de PC', async () => {
+  const m = fixture();
+  m.isoSize = 0;
+  const response = await m.send(create);
+  assert.equal(response.ok, false);
+  assert.match(response.error, /ISO/);
+  assert.deepEqual(m.calls, []);
+  assert.deepEqual(m.dirs, []);
+});
+
+test('une création sans les ressources demandées ne publie aucun PC', async () => {
+  const m = fixture();
+  m.ignore = 'modifyvm';
+  m.secondary.memory = 1024;
+  m.secondary.cpus = 1;
+  const response = await m.send(create);
+  assert.equal(response.ok, false);
+  assert.equal(m.record, undefined);
+  assert.deepEqual(m.writes().map(a => a[0]), ['createvm', 'modifyvm']);
+});
+
+test('la bibliothèque différencie un PC enregistré indisponible d’un dossier sans PC', async () => {
+  const m = fixture();
+  m.register();
+  m.fail = 'showvminfo';
+  assert.deepEqual(await m.send({ action: 'library' }), {
+    ok: true, pcs: [{ id: other, name, state: 'inaccessible' }]
+  });
+  m.record = undefined;
+  assert.deepEqual(await m.send({ action: 'library' }), { ok: true, pcs: [] });
+  assert.deepEqual(m.writes(), []);
+});
+
+test('ne propose pas d’ouvrir un PC dont les partages ont changé', async () => {
+  const m = fixture();
+  m.register();
+  m.secondary.clipboard = 'bidirectional';
+  assert.deepEqual(await m.send({ action: 'library' }), {
+    ok: true, pcs: [{ id: other, name, state: 'inaccessible' }]
+  });
+  assert.deepEqual(m.writes(), []);
+});
+
+test('le lancement ne renvoie pas un succès si le PC reste éteint', async () => {
+  const m = fixture();
+  m.register();
+  m.ignore = 'startvm';
+  assert.equal((await m.send({ action: 'launch', id: other })).ok, false);
+  assert.deepEqual(m.writes(), [['startvm', other, '--type', 'gui']]);
+});
+
+test('les réglages ne sont plus présentés après un changement de PC pendant la lecture', async () => {
+  const m = fixture();
+  m.duringHistory = () => { m.selected = JSON.stringify({ uuid: other }); };
+  assert.equal((await m.send({ action: 'settings', id })).ok, false);
+  assert.deepEqual(m.writes(), []);
+});
+
+test('l’instantané courant est présélectionné et les homonymes sont distinguables', async () => {
+  const m = fixture();
+  m.snapshots = 'SnapshotName="Essai"\nSnapshotUUID="' + snap + '"\n' +
+    'SnapshotName-1="Essai"\nSnapshotUUID-1="' + child + '"\nCurrentSnapshotUUID="' + child + '"';
+  const response = await m.send({ action: 'settings', id });
+  assert.equal(response.ok, true);
+  assert.deepEqual(response.snapshots.map(x => x.id), [child, snap]);
+  assert.notEqual(response.snapshots[0].name, response.snapshots[1].name);
+  assert.ok(response.snapshots.every(x => x.name.startsWith('Essai')));
+  assert.deepEqual(m.writes(), []);
+});
+
+test('une liste aux UUID répétés ne permet aucune restauration ambiguë', async () => {
+  const m = fixture();
+  m.snapshots = m.snapshots.replaceAll(snap, child);
+  assert.equal((await m.send(restore)).ok, false);
+  assert.deepEqual(m.writes(), []);
 });
