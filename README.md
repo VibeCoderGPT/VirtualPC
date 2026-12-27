@@ -4,7 +4,7 @@ Une télécommande Windows en français pour garder un deuxième PC à portée d
 
 ## Ouvrir Solo
 
-L’application principale est **VirtualPC.exe**. Lance-la puis sélectionne **Démarrer** ou **Reprendre** pour afficher Windows 11. **Options** donne accès au lancement en arrière-plan et aux réglages du PC. **Nouveau PC** prépare une machine à partir d’un fichier ISO. Consulte le [guide Solo](moteur/solo/README.md) pour les instantanés et la compilation.
+L’application principale est **VirtualPC.exe**. Lance-la puis sélectionne **Démarrer** ou **Reprendre** pour afficher Windows 11. Dans **Options → Personnaliser la fenêtre**, tu peux modifier le titre et l’icône du PC principal. **Options** donne aussi accès au lancement en arrière-plan et aux réglages du PC. **Nouveau PC** prépare une machine à partir d’un fichier ISO. Consulte le [guide Solo](moteur/solo/README.md) pour les instantanés et la compilation.
 
 ![Interface de VirtualPC Solo, rendu hors écran de l’application Windows](illustrations/solo.png)
 

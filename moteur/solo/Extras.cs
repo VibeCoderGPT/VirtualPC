@@ -7,6 +7,7 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Markup;
 using Microsoft.Win32;
 using Button = System.Windows.Controls.Button;
@@ -121,6 +122,26 @@ internal static class Extras {
             status.Foreground = Ink(problem ? "#A12B32" : "#485567");
             status.Visibility = String.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
         }
+        public async void SaveAppearance(Appearance choice) {
+            if (busy) return;
+            busy = true;
+            Content.IsEnabled = false;
+            Note("Enregistrement…");
+            bool done = false;
+            try {
+                await Task.Run(() => choice.Save());
+                done = true;
+            } catch (InvalidOperationException ex) {
+                Note(ex.Message,true);
+            } catch (Exception) {
+                Note("Impossible d’enregistrer la personnalisation de la fenêtre.",true);
+            } finally {
+                busy = false;
+                Content.IsEnabled = true;
+            }
+            if (done) Dialog.Close();
+            else status.BringIntoView();
+        }
         public void Resources(ComboBox ram, ComboBox cpu) {
             var row = new Grid { Margin = new Thickness(0,8,0,7) };
             row.ColumnDefinitions.Add(new ColumnDefinition());
@@ -160,6 +181,101 @@ internal static class Extras {
     }
     static void Launch(Sheet s, string id) {
         s.Send(new { action = "launch", id }, "Ouverture du PC…", r => s.Dialog.Close());
+    }
+    static ImageSource PreviewIcon() {
+        using (var stream = typeof(Extras).Assembly.GetManifestResourceStream("virtualpc.ico")) {
+            if (stream != null) {
+                var decoder = new IconBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                foreach (var frame in decoder.Frames) if (frame.PixelWidth == 32) return frame;
+                if (decoder.Frames.Count > 0) return decoder.Frames[0];
+            }
+        }
+        var logo = Geometry.Parse("F0 M0,5 Q0,0 5,0 H25 Q30,0 30,5 V17 Q30,22 25,22 H5 Q0,22 0,17 Z M12,6 L20,11 12,16 Z M9,25 H21 V28 H9 Z");
+        return new DrawingImage(new GeometryDrawing(Ink("#19191B"),null,logo));
+    }
+    public static void Customize(Window owner) {
+        AppearanceDialog(owner, Appearance.Load()).ShowDialog();
+    }
+    internal static Window AppearanceDialog(Window owner, Appearance choice) {
+        string saved = String.IsNullOrWhiteSpace(choice.Title) ? Appearance.DefaultTitle : choice.Title;
+        var s = new Sheet(owner,"Personnaliser la fenêtre");
+        var bar = new DockPanel();
+        var icon = new Image { Source = PreviewIcon(), Width = 19, Height = 19, Margin = new Thickness(0,0,9,0) };
+        RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
+        bar.Children.Add(icon);
+        var controls = Text("−     □     ×",14,true);
+        controls.Margin = new Thickness(12,0,0,0);
+        controls.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(controls,Dock.Right);
+        bar.Children.Add(controls);
+        var preview = new TextBlock { Name = "AppearancePreview", FontSize = 14, FontWeight = FontWeights.Medium, Foreground = Ink("#17181A"),
+            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        bar.Children.Add(preview);
+        s.Add(new Border { Child = bar, Padding = new Thickness(14,0,14,0), Height = 49,
+            Background = Ink("#F4F6F9"), BorderBrush = Ink("#DFE4EA"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(11), Margin = new Thickness(0,12,0,16) });
+
+        var heading = new DockPanel { Margin = new Thickness(0,0,0,6) };
+        var reset = ActionButton("Titre par défaut");
+        reset.Margin = new Thickness(6,0,0,0);
+        reset.Height = 32;
+        reset.FontSize = 13;
+        DockPanel.SetDock(reset,Dock.Right);
+        heading.Children.Add(reset);
+        var label = Text("Titre de la fenêtre",14);
+        label.VerticalAlignment = VerticalAlignment.Center;
+        heading.Children.Add(label);
+        s.Add(heading);
+        var title = new TextBox { Name = "AppearanceTitle", Text = saved, MaxLength = Appearance.MaxLength, FontSize = 15,
+            Height = 40, Padding = new Thickness(10,0,10,0), VerticalContentAlignment = VerticalAlignment.Center,
+            BorderBrush = Ink("#ABB5C0"), BorderThickness = new Thickness(1) };
+        System.Windows.Automation.AutomationProperties.SetLabeledBy(title,label);
+        s.Add(title);
+        var useIcon = new CheckBox { Content = "Afficher l’icône VirtualPC", IsChecked = choice.UseIcon, Height = 37,
+            Margin = new Thickness(0,7,0,0), VerticalContentAlignment = VerticalAlignment.Center };
+        s.Add(useIcon);
+        var original = new CheckBox { Content = "Utiliser la barre d’origine de VirtualBox", IsChecked = !choice.Enabled,
+            Height = 37, Margin = new Thickness(0,0,0,6), VerticalContentAlignment = VerticalAlignment.Center };
+        s.Add(original);
+        var apply = ActionButton("Appliquer",true);
+        apply.Name = "ApplyAppearance";
+        apply.IsDefault = true;
+        s.Add(apply);
+
+        Action update = delegate {
+            bool enabled = original.IsChecked != true;
+            string text = title.Text.Trim();
+            bool missing = enabled && text.Length == 0;
+            title.IsEnabled = useIcon.IsEnabled = enabled;
+            reset.IsEnabled = !enabled || text != Appearance.DefaultTitle;
+            icon.Visibility = enabled && useIcon.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            preview.Text = enabled ? text : "Barre d’origine de VirtualBox";
+            preview.ToolTip = preview.Text;
+            apply.IsEnabled = !missing;
+            s.Note(missing ? "Entre un titre ou choisis le titre par défaut." : "",missing);
+        };
+        title.TextChanged += delegate { update(); };
+        useIcon.Click += delegate { update(); };
+        original.Click += delegate { update(); };
+        reset.Click += delegate {
+            original.IsChecked = false;
+            title.Text = Appearance.DefaultTitle;
+            update();
+            title.Focus();
+            title.SelectAll();
+        };
+        apply.Click += delegate {
+            choice.Enabled = original.IsChecked != true;
+            choice.Title = choice.Enabled ? title.Text.Trim() : saved;
+            choice.UseIcon = useIcon.IsChecked == true;
+            s.SaveAppearance(choice);
+        };
+        update();
+        s.Dialog.Loaded += delegate {
+            if (title.IsEnabled) { title.Focus(); title.SelectAll(); }
+            else original.Focus();
+        };
+        return s.Dialog;
     }
     public static void Create(Window owner) {
         var s = new Sheet(owner,"Nouveau PC");

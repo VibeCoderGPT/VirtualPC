@@ -192,6 +192,12 @@
             <StackPanel><TextBlock>Réglages du PC</TextBlock><TextBlock Style="{StaticResource Hint}">Mémoire, processeurs et instantanés</TextBlock></StackPanel>
           </DockPanel>
         </Button>
+        <Button x:Name="Customize" Style="{StaticResource Row}" AutomationProperties.Name="Personnaliser la fenêtre">
+          <DockPanel>
+            <Path Width="24" Style="{StaticResource Line}" Margin="0,0,8,0" Data="M2,2 H16 Q18,2 18,4 V14 Q18,16 16,16 H2 Q0,16 0,14 V4 Q0,2 2,2 Z M0,7 H18 M3,4.5 H3.3 M6,4.5 H6.3"/>
+            <StackPanel><TextBlock>Personnaliser la fenêtre</TextBlock><TextBlock Style="{StaticResource Hint}">Titre et icône du PC principal</TextBlock></StackPanel>
+          </DockPanel>
+        </Button>
         <Border Height="1" Background="#E7E9EC" Margin="10,7"/>
         <Button x:Name="Refresh" Height="42" Style="{StaticResource Row}" AutomationProperties.Name="Actualiser l’état">
           <DockPanel>

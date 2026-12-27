@@ -2,6 +2,7 @@
 import { createEngine, safeMessage, VirtualPCError } from './vbox.mjs';
 import { serve } from './mcp.mjs';
 import { keyboardSchema } from './console.mjs';
+import { spawn } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +32,19 @@ const labels = new Map([
   ['poweroff', 'Éteinte'], ['running', 'En marche'], ['paused', 'En pause'],
   ['saved', 'Session sauvegardée'], ['inaccessible', 'Inaccessible'], ['aborted', 'Arrêt anormal']
 ]);
+
+// Solo, Mini et la CLI ouvrent la même console. L'habillage est facultatif
+// et ne doit ni bloquer le lanceur ni rendre un démarrage réussi ambigu.
+function habillerFenetre() {
+  if (process.platform !== 'win32') return;
+  const app = fileURLToPath(new URL('../VirtualPC.exe', import.meta.url));
+  const child = spawn(app, ['--fenetre'], {
+    windowsHide: true, detached: true, stdio: 'ignore', shell: false
+  });
+  child.once('error', () => {}); // La CLI fonctionne aussi sans le lanceur compilé.
+  child.unref();
+}
+
 function describe(machine) {
   const parts = [machine.nom, labels.get(machine.etat) || machine.etat];
   if (machine.systeme) parts.push(machine.systeme);
@@ -85,6 +99,7 @@ try {
         throw new VirtualPCError('Arguments invalides. Consultez virtualpc aide.');
       }
       data = await perform(command, args[0], { console: allowConsole });
+      if (command === 'ouvrir') habillerFenetre();
       if (command === 'ecran') {
         const capture = fileURLToPath(new URL('../work/moteur/capture-' + randomUUID() + '.png', import.meta.url));
         await writeFile(capture, data.image, { flag: 'wx', mode: 0o600 });

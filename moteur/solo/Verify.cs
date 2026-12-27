@@ -7,10 +7,50 @@ using System.Windows.Media.Imaging;
 
 // Rendus WPF hors écran. Ce test n'appelle jamais le moteur ou une machine virtuelle.
 internal static class Verify {
+    static void CheckAppearance(string folder) {
+        var defaults = new Appearance();
+        if (!defaults.Enabled || !defaults.UseIcon || Appearance.Validate("  VirtualPC · Windows 11 ") != defaults.Title)
+            throw new Exception("Préférence par défaut incorrecte");
+        foreach (var invalid in new [] {null, " ", "a\nb", "x\u202Ey", new string('x',Appearance.MaxLength+1)}) {
+            try {
+                Appearance.Validate(invalid);
+                throw new Exception("Titre invalide accepté");
+            } catch (InvalidOperationException) { }
+        }
+        string title = "Mon PC [En fonction] - Oracle VM VirtualBox";
+        if (!WindowBar.NativeTitle(title, "Mon PC") || WindowBar.NativeTitle(title, "Autre PC")
+            || WindowBar.NativeTitle("Mon PC - Paramètres", "Mon PC"))
+            throw new Exception("Mauvaise identification de la console");
+        var dialog = Extras.AppearanceDialog(null, defaults);
+        var content = (ScrollViewer)dialog.Content;
+        content.Background = Brushes.White;
+        content.Measure(new Size(446, 610));
+        var size = new Size(446, (int)Math.Ceiling(content.DesiredSize.Height));
+        content.Arrange(new Rect(size));
+        content.UpdateLayout();
+        var bitmap = new RenderTargetBitmap(446,(int)size.Height,96,96,PixelFormats.Pbgra32);
+        bitmap.Render(content);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using (var stream = File.Create(Path.Combine(folder,"personnaliser.png"))) encoder.Save(stream);
+        var field = (TextBox)LogicalTreeHelper.FindLogicalNode(content,"AppearanceTitle");
+        var apply = (Button)LogicalTreeHelper.FindLogicalNode(content,"ApplyAppearance");
+        var preview = (TextBlock)LogicalTreeHelper.FindLogicalNode(content,"AppearancePreview");
+        if (field.Text != defaults.Title || preview.Text != defaults.Title || !apply.IsEnabled)
+            throw new Exception("Prévisualisation initiale incorrecte");
+        field.Text = " ";
+        if (apply.IsEnabled) throw new Exception("Titre vide accepté");
+        field.Text = "Mon PC";
+        if (!apply.IsEnabled || preview.Text != field.Text || defaults.Title != Appearance.DefaultTitle)
+            throw new Exception("Aperçu du titre incorrect");
+        dialog.Close();
+        Console.WriteLine("OK personnalisation");
+    }
     [STAThread]
     public static int Main(string[] args) {
         try {
             var app = new Application();
+            CheckAppearance(args[0]);
             var solo = new Solo();
             Window window = solo.CreateWindow();
             var view = solo.Root;

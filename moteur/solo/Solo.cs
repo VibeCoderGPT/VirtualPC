@@ -50,6 +50,7 @@ internal sealed class Solo {
         Ui<Button>("Library").Click += delegate { OpenExtra(Extras.Library); };
         Ui<Button>("New").Click += delegate { OpenExtra(Extras.Create); };
         Ui<Button>("Settings").Click += delegate { Sheet(false); OpenExtra(Extras.Settings); };
+        Ui<Button>("Customize").Click += delegate { Sheet(false); OpenExtra(Extras.Customize,false); };
         Ui<Button>("Refresh").Click += delegate { Sheet(false); Run("statut"); };
         Ui<Button>("Save").Click += delegate { Sheet(false); Run("sauvegarder"); };
         secondary.Click += delegate { Sheet(false); Run(alternate); };
@@ -125,12 +126,12 @@ internal sealed class Solo {
         if (open) Ui<Button>("Back").Focus(); else options.Focus();
     }
 
-    void OpenExtra(Action<Window> action) {
+    void OpenExtra(Action<Window> action, bool refresh = true) {
         if (changing) return;
         panelOpen = true;
         try { action(owner); }
         catch (Exception e) { MessageBox.Show(owner,e.Message,"VirtualPC",MessageBoxButton.OK,MessageBoxImage.Warning); }
-        finally { panelOpen = false; Run("statut"); }
+        finally { panelOpen = false; if (refresh) Run("statut"); }
     }
 
     async void Run(string command) {
