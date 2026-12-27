@@ -15,7 +15,7 @@ using Path = System.IO.Path;
 
 [assembly: AssemblyTitle("VirtualPC Mini")]
 [assembly: AssemblyProduct("VirtualPC")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 
 internal sealed class Mini {
     readonly Border card;
@@ -53,9 +53,7 @@ internal sealed class Mini {
         bool start = state == "poweroff" || state == "saved";
         bool run = state == "running", paused = state == "paused";
         bool available = start || run || paused;
-        status.Text = start ? (state == "saved" ? "Session sauvegardée" : "Éteint")
-            : run ? "En marche" : paused ? "En pause" : state == null ? "Indisponible"
-            : state == "aborted" ? "Arrêt anormal" : "Changement d’état…";
+        status.Text = LocalPC.Label(state);
         Ui<Ellipse>("Dot").Fill = Ink(run ? "#138454" : paused ? "#CD8D16" : state == "saved" ? "#2581BB" : "#929A96");
         note.Text = warning ?? (available ? "" : "Actualise l’état ou vérifie le PC dans VirtualBox.");
         note.Visibility = String.IsNullOrEmpty(note.Text) ? Visibility.Collapsed : Visibility.Visible;
@@ -87,12 +85,8 @@ internal sealed class Mini {
         }
         try {
             string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "moteur");
-            string state = await Task.Run(() => LocalPC.Run(dir, command));
-            if (turn == revision) ShowState(state, null);
-        } catch (InvalidOperationException error) {
-            if (turn == revision) ShowState(null, error.Message);
-        } catch (Exception) {
-            if (turn == revision) ShowState(null, "Impossible de joindre la machine réservée. Vérifie son association et actualise.");
+            var result = await Task.Run(() => LocalPC.Execute(command,cmd => LocalPC.Run(dir,cmd)));
+            if (turn == revision) ShowState(result.State,result.Warning);
         } finally {
             if (turn == revision) {
                 changing = reading = false;
@@ -123,7 +117,7 @@ internal sealed class Mini {
             if (e.LeftButton == MouseButtonState.Pressed) win.DragMove();
         };
         var tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
-        tick.Tick += delegate { if (win.WindowState != WindowState.Minimized && note.Visibility != Visibility.Visible) Run("statut"); };
+        tick.Tick += delegate { if (win.WindowState != WindowState.Minimized) Run("statut"); };
         win.Loaded += delegate { Run("statut"); tick.Start(); };
         win.StateChanged += delegate { if (win.WindowState == WindowState.Normal) Run("statut"); };
         win.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs args) {

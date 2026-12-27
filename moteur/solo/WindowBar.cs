@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 
@@ -53,21 +54,26 @@ internal static class WindowBar {
     }
 
     sealed class Association { public string uuid { get; set; } }
-    static bool Associated() {
-        foreach (var file in new [] { "machine.json", "protection.json" }) {
-            string path = Path.Combine(Appearance.Folder, file);
-            if (file == "protection.json" && !File.Exists(path)) continue;
-            var data = new JavaScriptSerializer().Deserialize<Association>(File.ReadAllText(path));
-            if (data == null || !String.Equals(data.uuid, LocalPC.Id, StringComparison.OrdinalIgnoreCase)) return false;
-        }
-        return true;
+    internal static bool Associated(string folder) {
+        try {
+            var json = new JavaScriptSerializer { MaxJsonLength = 8192 };
+            foreach (var file in new [] { "machine.json", "protection.json" }) {
+                string path = Path.Combine(folder, file);
+                string raw;
+                try { raw = File.ReadAllText(path); }
+                catch (FileNotFoundException) { return file == "protection.json"; }
+                var data = json.Deserialize<Association>(raw);
+                if (data == null || !String.Equals(data.uuid, LocalPC.Id, StringComparison.OrdinalIgnoreCase)) return false;
+            }
+            return true;
+        } catch (Exception) { return false; }
     }
 
     // L’API COM fournit le PID de la session graphique. Ne jamais choisir une
     // fenêtre par son titre seul, ni se connecter au système invité.
     static int FindSession(out string name) {
         name = null;
-        if (!Associated()) return 0;
+        if (!Associated(Appearance.Folder)) return 0;
         dynamic manager = Activator.CreateInstance(Type.GetTypeFromProgID("VirtualBox.VirtualBox", true));
         try {
             dynamic vm = manager.FindMachine(LocalPC.Id);
@@ -82,8 +88,8 @@ internal static class WindowBar {
     }
 
     internal static bool NativeTitle(string text, string name) {
-        return !String.IsNullOrWhiteSpace(name) && text.StartsWith(name + " ", StringComparison.Ordinal)
-            && text.EndsWith(" - Oracle VM VirtualBox", StringComparison.Ordinal);
+        return !String.IsNullOrWhiteSpace(name) && text != null && text.StartsWith(name + " ", StringComparison.Ordinal)
+            && Regex.IsMatch(text.Substring(name.Length), @"^ (?:\(.+\) )?\[[^\[\]]+\] - Oracle VM VirtualBox$");
     }
 
     static bool Owned(IntPtr handle, int pid) {
@@ -96,35 +102,42 @@ internal static class WindowBar {
         return text.ToString();
     }
 
-    sealed class Bar {
+    internal sealed class Bar {
         readonly IntPtr window;
         readonly int pid;
         string original, applied;
         readonly IntPtr[] previous = new IntPtr[2];
         public Bar(IntPtr handle, int id) { window = handle; pid = id; }
         public bool Active { get { return Owned(window, pid); } }
-        public void Apply(Appearance choice, string name, Icon small, Icon large) {
-            if (!Active) return;
+        public bool Apply(Appearance choice, string name, Icon small, Icon large) {
+            if (!Active) return true;
             string title = Caption(window);
             if (title != applied) {
-                if (!NativeTitle(title, name)) return;
-                original = title;
+                if (NativeTitle(title, name)) original = title;
+                else if (choice.Enabled) return false;
             }
-            string target = choice.Enabled ? choice.Title : original;
+            // Ne pas écraser un nouveau titre que l’application n’a pas posé.
+            string target = choice.Enabled ? choice.Title : title == applied ? original : title;
             IntPtr result;
-            if (target != title && Active && SendMessageTimeout(window, WM_SETTEXT, IntPtr.Zero, target,
-                SMTO_ABORTIFHUNG, 350, out result) != IntPtr.Zero && result != IntPtr.Zero)
-                applied = target;
+            bool ok = true;
+            if (target != title && Active) {
+                if (SendMessageTimeout(window, WM_SETTEXT, IntPtr.Zero, target,
+                    SMTO_ABORTIFHUNG, 350, out result) != IntPtr.Zero && result != IntPtr.Zero)
+                    applied = target;
+                else ok = false;
+            }
             for (int i = 0; i < 2 && Active; ++i) {
                 var which = new IntPtr(i);
                 var icon = (i == 0 ? small : large).Handle;
                 if (SendMessageTimeout(window, WM_GETICON, which, IntPtr.Zero,
-                    SMTO_ABORTIFHUNG, 350, out result) == IntPtr.Zero) continue;
+                    SMTO_ABORTIFHUNG, 350, out result) == IntPtr.Zero) { ok = false; continue; }
                 bool custom = choice.Enabled && choice.UseIcon;
                 if ((result == icon) == custom) continue;
-                if (Active && SendMessageTimeout(window, WM_SETICON, which, custom ? icon : previous[i],
-                    SMTO_ABORTIFHUNG, 350, out result) != IntPtr.Zero && custom) previous[i] = result;
+                if (!Active || SendMessageTimeout(window, WM_SETICON, which, custom ? icon : previous[i],
+                    SMTO_ABORTIFHUNG, 350, out result) == IntPtr.Zero) ok = false;
+                else if (custom) previous[i] = result;
             }
+            return ok;
         }
     }
 
@@ -144,19 +157,20 @@ internal static class WindowBar {
             if (!String.Equals(proc.MainModule.FileName, binary, StringComparison.OrdinalIgnoreCase)) return 1;
             Bar bar = null;
             while (!proc.HasExited) {
+                // La dissociation et le remplacement du fichier sont possibles
+                // depuis la CLI, qui ne signale pas les changements à Solo.
+                if (!Associated(Appearance.Folder)) choice.Enabled = false;
+                if (!choice.Enabled && bar == null) break;
                 if (bar == null || !bar.Active) {
                     proc.Refresh();
                     var hwnd = proc.MainWindowHandle;
-                    if (Owned(hwnd, pid) && NativeTitle(Caption(hwnd), name) && Associated())
+                    if (choice.Enabled && Owned(hwnd, pid) && NativeTitle(Caption(hwnd), name))
                         bar = new Bar(hwnd, pid);
                 }
-                if (bar != null) bar.Apply(choice, name, small, large);
-                if (!choice.Enabled) break;
+                // Tant qu’une icône est utilisée par Qt, son handle doit rester valide.
+                if (bar != null && bar.Apply(choice, name, small, large) && !choice.Enabled) break;
                 // Qt recrée le titre lorsqu’une session change d’état.
-                if (signal.WaitOne(1200)) {
-                    choice = Appearance.Load();
-                    if (!Associated()) choice.Enabled = false;
-                }
+                if (signal.WaitOne(1200)) choice = Appearance.Load();
             }
         }
         return 0;

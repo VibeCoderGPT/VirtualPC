@@ -1,4 +1,4 @@
-param([switch]$Verify)
+param([switch]$Verify, [switch]$Stage)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot)
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
@@ -22,5 +22,7 @@ if ($Verify) {
     & "$scratch\Verify.exe" $root
     if ($LASTEXITCODE -ne 0) { throw 'Erreur de vérification.' }
 }
-& $compiler @compile '/target:winexe' "/out:$root\VirtualPC Mini.exe" $source $localSource "$PSScriptRoot\LocalPC.cs"
+$target = if ($Stage) { Join-Path $scratch 'stage' } else { $root }
+New-Item -ItemType Directory -Force -Path $target | Out-Null
+& $compiler @compile '/target:winexe' '/main:Mini' "/out:$target\VirtualPC Mini.exe" $source $localSource "$PSScriptRoot\LocalPC.cs"
 if ($LASTEXITCODE -ne 0) { throw 'Erreur de compilation de VirtualPC Mini.' }

@@ -15,7 +15,7 @@ using Shape = System.Windows.Shapes;
 
 [assembly: AssemblyTitle("VirtualPC")]
 [assembly: AssemblyProduct("VirtualPC")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 internal sealed class Solo {
@@ -87,9 +87,7 @@ internal sealed class Solo {
         bool available = start || run || paused;
         next = start ? "ouvrir" : run ? "sauvegarder" : paused ? "reprendre" : "statut";
         alternate = start ? "demarrer" : run ? "pause" : "reprendre";
-        status.Text = start ? (state == "saved" ? "En veille" : "Éteint")
-            : run ? "En marche" : paused ? "En pause" : state == null ? "Indisponible"
-            : state == "aborted" ? "Arrêt anormal" : "Changement d’état…";
+        status.Text = LocalPC.Label(state);
         Ui<Shape.Ellipse>("Dot").Fill = Ink(run ? "#22AF65" : paused ? "#D88A13" : state == "saved" ? "#3886BB" : "#93979C");
         status.Foreground = Ink(run ? "#16754B" : paused ? "#8A5408" : state == "saved" ? "#215F89" : "#596068");
         Ui<Shape.Rectangle>("Light").Fill = Ink(run ? "#23DD86" : "#9DA4AF");
@@ -131,7 +129,14 @@ internal sealed class Solo {
         panelOpen = true;
         try { action(owner); }
         catch (Exception e) { MessageBox.Show(owner,e.Message,"VirtualPC",MessageBoxButton.OK,MessageBoxImage.Warning); }
-        finally { panelOpen = false; if (refresh) Run("statut"); }
+        finally {
+            panelOpen = false;
+            if (refresh) {
+                // Une lecture partie avant le dialogue ne décrit plus forcément le PC.
+                reading = false;
+                Run("statut");
+            }
+        }
     }
 
     async void Run(string command) {
@@ -146,12 +151,8 @@ internal sealed class Solo {
         }
         try {
             string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"moteur");
-            string state = await Task.Run(() => LocalPC.Run(folder,command));
-            if (turn == revision) ShowState(state,null);
-        } catch (InvalidOperationException error) {
-            if (turn == revision) ShowState(null,error.Message);
-        } catch (Exception) {
-            if (turn == revision) ShowState(null,"Impossible de joindre le PC. Vérifie son association et actualise.");
+            var result = await Task.Run(() => LocalPC.Execute(command,cmd => LocalPC.Run(folder,cmd)));
+            if (turn == revision) ShowState(result.State,result.Warning);
         } finally {
             if (turn == revision) {
                 changing = reading = false;
@@ -170,7 +171,7 @@ internal sealed class Solo {
         };
         WindowsChrome(owner);
         poll.Tick += delegate {
-            if (!panelOpen && owner.WindowState != WindowState.Minimized && note.Visibility != Visibility.Visible)
+            if (!panelOpen && owner.WindowState != WindowState.Minimized)
                 Run("statut");
         };
         owner.Loaded += delegate { Run("statut"); poll.Start(); };

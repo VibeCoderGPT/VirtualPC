@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -20,34 +21,51 @@ internal sealed class Appearance {
 
     internal static string Validate(string text) {
         if (String.IsNullOrWhiteSpace(text) || text.Trim().Length > MaxLength ||
+            !Regex.IsMatch(text, @"[^\s\p{Cf}\p{Mn}\p{Me}]") ||
             Regex.IsMatch(text, @"[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]"))
             throw new InvalidOperationException("Choisis un titre de 1 à 72 caractères sur une seule ligne.");
         return text.Trim();
     }
 
-    public static Appearance Load() {
-        if (!File.Exists(FileName)) return new Appearance();
+    public static Appearance Load() { return Read(FileName); }
+
+    internal static Appearance Read(string path) {
         try {
-            var choice = new JavaScriptSerializer().Deserialize<Appearance>(File.ReadAllText(FileName));
-            choice.Title = Validate(choice.Title);
-            return choice;
+            // Le désérialiseur typé remplirait les champs manquants avec les
+            // valeurs du constructeur, ce qui réactiverait la personnalisation.
+            var json = new JavaScriptSerializer { MaxJsonLength = 8192 };
+            var data = json.DeserializeObject(File.ReadAllText(path, new UTF8Encoding(false, true)))
+                as Dictionary<string, object>;
+            object title, enabled, icon;
+            if (data != null && data.TryGetValue("Enabled", out enabled) && enabled is bool &&
+                data.TryGetValue("UseIcon", out icon) && icon is bool && data.TryGetValue("Title", out title))
+                return new Appearance { Title = Validate(title as string), Enabled = (bool)enabled, UseIcon = (bool)icon };
+        } catch (FileNotFoundException) {
+            return new Appearance();
         } catch (Exception) {
             // Une préférence illisible laisse la barre VirtualBox intacte.
-            return new Appearance { Enabled = false };
         }
+        return new Appearance { Enabled = false };
     }
 
     public void Save() {
+        Write(FileName);
+        try { Notify(); }
+        catch (Exception) {
+            throw new InvalidOperationException("Réglage enregistré. Rouvre Solo pour actualiser la fenêtre.");
+        }
+    }
+
+    internal void Write(string path) {
         Title = Validate(Title);
-        string temp = FileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
             File.WriteAllText(temp, new JavaScriptSerializer().Serialize(this), new UTF8Encoding(false));
-            if (File.Exists(FileName)) File.Replace(temp, FileName, null);
-            else File.Move(temp, FileName);
+            if (File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
         } finally {
             if (File.Exists(temp)) File.Delete(temp);
         }
-        Notify();
     }
 
     internal static void Notify() {

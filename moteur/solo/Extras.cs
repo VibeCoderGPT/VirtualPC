@@ -87,6 +87,15 @@ internal static class Extras {
     }
     static readonly string[] ramOptions = { "2 Go", "4 Go", "6 Go", "8 Go", "10 Go", "12 Go" };
     static readonly string[] cpuOptions = { "1", "2", "3", "4", "5", "6" };
+    // Le moteur fournit les valeurs réelles, qui peuvent différer des préréglages de création.
+    // Une valeur hors plage reste visible sans être convertie en un autre nombre à l'enregistrement.
+    static ComboBox CurrentResource(double value, int min, int max, string unit) {
+        string label = value.ToString("0.##########") + unit;
+        var options = new System.Collections.Generic.List<string>();
+        for (int n = min; n <= max; n++) options.Add(n.ToString() + unit);
+        if (!options.Contains(label)) options.Add(label);
+        return Choice(options.ToArray(),options.IndexOf(label));
+    }
 
     class Sheet {
         public readonly Window Dialog;
@@ -148,6 +157,10 @@ internal static class Extras {
             row.ColumnDefinitions.Add(new ColumnDefinition());
             var left = new StackPanel { Margin = new Thickness(0,0,6,0) };
             var right = new StackPanel { Margin = new Thickness(6,0,0,0) };
+            ram.Name = "MemoryChoice";
+            cpu.Name = "CpuChoice";
+            System.Windows.Automation.AutomationProperties.SetName(ram,"Mémoire");
+            System.Windows.Automation.AutomationProperties.SetName(cpu,"Processeurs");
             left.Children.Add(Text("Mémoire",14));
             left.Children.Add(ram);
             right.Children.Add(Text("Processeurs",14));
@@ -157,14 +170,14 @@ internal static class Extras {
             row.Children.Add(right);
             Add(row);
         }
-        public async void Send(object request, string pending, Action<Response> finish) {
+        public async void Send(object request, string pending, Action<Response> finish, bool changesMainPC = false) {
             if (busy) return;
             busy = true;
             Content.IsEnabled = false;
             Note(pending);
             Response reply = null;
             try {
-                reply = await Task.Run(() => Request(request));
+                reply = await Task.Run(() => changesMainPC ? LocalPC.Exclusive(() => Request(request)) : Request(request));
             } catch (InvalidOperationException ex) {
                 Note(ex.Message,true);
             } catch (Exception) {
@@ -176,7 +189,7 @@ internal static class Extras {
             if (reply != null) {
                 Note("");
                 finish(reply);
-            }
+            } else status.BringIntoView();
         }
     }
     static void Launch(Sheet s, string id) {
@@ -200,7 +213,7 @@ internal static class Extras {
         string saved = String.IsNullOrWhiteSpace(choice.Title) ? Appearance.DefaultTitle : choice.Title;
         var s = new Sheet(owner,"Personnaliser la fenêtre");
         var bar = new DockPanel();
-        var icon = new Image { Source = PreviewIcon(), Width = 19, Height = 19, Margin = new Thickness(0,0,9,0) };
+        var icon = new Image { Name = "AppearanceIcon", Source = PreviewIcon(), Width = 19, Height = 19, Margin = new Thickness(0,0,9,0) };
         RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
         bar.Children.Add(icon);
         var controls = Text("−     □     ×",14,true);
@@ -217,6 +230,7 @@ internal static class Extras {
 
         var heading = new DockPanel { Margin = new Thickness(0,0,0,6) };
         var reset = ActionButton("Titre par défaut");
+        reset.Name = "ResetAppearanceTitle";
         reset.Margin = new Thickness(6,0,0,0);
         reset.Height = 32;
         reset.FontSize = 13;
@@ -231,10 +245,10 @@ internal static class Extras {
             BorderBrush = Ink("#ABB5C0"), BorderThickness = new Thickness(1) };
         System.Windows.Automation.AutomationProperties.SetLabeledBy(title,label);
         s.Add(title);
-        var useIcon = new CheckBox { Content = "Afficher l’icône VirtualPC", IsChecked = choice.UseIcon, Height = 37,
+        var useIcon = new CheckBox { Name = "UseAppearanceIcon", Content = "Afficher l’icône VirtualPC", IsChecked = choice.UseIcon, Height = 37,
             Margin = new Thickness(0,7,0,0), VerticalContentAlignment = VerticalAlignment.Center };
         s.Add(useIcon);
-        var original = new CheckBox { Content = "Utiliser la barre d’origine de VirtualBox", IsChecked = !choice.Enabled,
+        var original = new CheckBox { Name = "UseOriginalBar", Content = "Utiliser la barre d’origine de VirtualBox", IsChecked = !choice.Enabled,
             Height = 37, Margin = new Thickness(0,0,0,6), VerticalContentAlignment = VerticalAlignment.Center };
         s.Add(original);
         var apply = ActionButton("Appliquer",true);
@@ -244,19 +258,24 @@ internal static class Extras {
 
         Action update = delegate {
             bool enabled = original.IsChecked != true;
-            string text = title.Text.Trim();
-            bool missing = enabled && text.Length == 0;
+            string text = "", problem = "";
+            if (enabled) {
+                try { text = Appearance.Validate(title.Text); }
+                catch (InvalidOperationException e) { problem = e.Message; }
+            }
             title.IsEnabled = useIcon.IsEnabled = enabled;
-            reset.IsEnabled = !enabled || text != Appearance.DefaultTitle;
+            reset.IsEnabled = !enabled || title.Text != Appearance.DefaultTitle;
             icon.Visibility = enabled && useIcon.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             preview.Text = enabled ? text : "Barre d’origine de VirtualBox";
             preview.ToolTip = preview.Text;
-            apply.IsEnabled = !missing;
-            s.Note(missing ? "Entre un titre ou choisis le titre par défaut." : "",missing);
+            apply.IsEnabled = problem.Length == 0;
+            s.Note(problem,problem.Length != 0);
         };
         title.TextChanged += delegate { update(); };
-        useIcon.Click += delegate { update(); };
-        original.Click += delegate { update(); };
+        useIcon.Checked += delegate { update(); };
+        useIcon.Unchecked += delegate { update(); };
+        original.Checked += delegate { update(); };
+        original.Unchecked += delegate { update(); };
         reset.Click += delegate {
             original.IsChecked = false;
             title.Text = Appearance.DefaultTitle;
@@ -309,6 +328,7 @@ internal static class Extras {
         create.Click += delegate {
             if (String.IsNullOrWhiteSpace(name.Text)) { s.Note("Choisis un nom pour ce PC.",true); return; }
             if (iso == null) { s.Note("Choisis une image ISO pour installer le système.",true); return; }
+            if (os.SelectedIndex < 0 || ram.SelectedIndex < 0 || cpu.SelectedIndex < 0) { s.Note("Choisis le système, la mémoire et les processeurs.",true); return; }
             if (os.SelectedIndex == 0 && (ram.SelectedIndex < 1 || cpu.SelectedIndex < 1)) { s.Note("Windows 11 demande au moins 4 Go et 2 processeurs.",true); return; }
             s.Send(new { action = "create", name = name.Text.Trim(), os = os.SelectedIndex == 0 ? "win" : "ubuntu",
                        iso, ram = 2*(ram.SelectedIndex+1), cpu = cpu.SelectedIndex+1 },
@@ -355,17 +375,22 @@ internal static class Extras {
         bool canEdit = r.state == "poweroff";
         s.Add(Text(canEdit ? "Windows 11 est éteint." :
             "Pour modifier ces réglages ou gérer les instantanés, arrête Windows depuis son menu Démarrer.",14,true));
-        int memory = Array.IndexOf(ramOptions,r.ram.ToString("0.##")+" Go");
-        var ram = Choice(ramOptions,memory);
-        var cpu = Choice(cpuOptions,Array.IndexOf(cpuOptions,r.cpu.ToString()));
+        var ram = CurrentResource(r.ram,4,12," Go");
+        var cpu = CurrentResource(r.cpu,2,6,"");
         ram.IsEnabled = cpu.IsEnabled = canEdit;
         s.Resources(ram,cpu);
         if (canEdit) {
             var apply = ActionButton("Enregistrer les réglages",true);
             apply.Click += delegate {
-                if (ram.SelectedIndex<1 || cpu.SelectedIndex<1) { s.Note("Choisis au moins 4 Go et 2 processeurs pour Windows 11.",true); return; }
-                s.Send(new { action = "save", id = LocalPC.Id, ram = 2*(ram.SelectedIndex+1), cpu = cpu.SelectedIndex+1 },
-                       "Enregistrement…", result => s.Note("Réglages enregistrés."));
+                int memory, processors;
+                if (!Int32.TryParse((ram.SelectedItem as string ?? "").Replace(" Go",""),out memory) ||
+                    !Int32.TryParse(cpu.SelectedItem as string,out processors) ||
+                    memory < 4 || memory > 12 || processors < 2 || processors > 6) {
+                    s.Note("Choisis de 4 à 12 Go entiers et de 2 à 6 processeurs.",true);
+                    return;
+                }
+                s.Send(new { action = "save", id = LocalPC.Id, ram = memory, cpu = processors },
+                       "Enregistrement…", result => s.Note("Réglages enregistrés."),true);
             };
             s.Add(apply);
         }
@@ -377,7 +402,7 @@ internal static class Extras {
         var capture = ActionButton("Créer un instantané");
         capture.IsEnabled = canEdit;
         capture.Click += delegate {
-            s.Send(new { action = "snapshot", id = LocalPC.Id }, "Création de l’instantané…", result => Load(s));
+            s.Send(new { action = "snapshot", id = LocalPC.Id }, "Création de l’instantané…", result => Load(s),true);
         };
         s.Add(capture);
         if (r.snapshots != null && r.snapshots.Length > 0) {
@@ -391,7 +416,7 @@ internal static class Extras {
                 if (point == null) return;
                 if (MessageBox.Show(s.Dialog,"Revenir à « " + point.name + " » sur le PC Windows 11 ? Les changements faits depuis sur le disque virtuel seront perdus.",
                     "Confirmer la restauration",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No) != MessageBoxResult.Yes) return;
-                s.Send(new { action = "restore", id = LocalPC.Id, snapshot = point.id }, "Restauration…", result => Load(s));
+                s.Send(new { action = "restore", id = LocalPC.Id, snapshot = point.id }, "Restauration…", result => Load(s),true);
             };
             s.Add(restore);
         } else s.Add(Text("Aucun instantané enregistré.",13,true));
@@ -400,8 +425,12 @@ internal static class Extras {
         s.Send(new { action = "settings", id = LocalPC.Id }, "Lecture des réglages…", r => RenderSettings(s,r));
     }
     public static void Settings(Window owner) {
+        SettingsDialog(owner,null).ShowDialog();
+    }
+    internal static Window SettingsDialog(Window owner, Response initial) {
         var s = new Sheet(owner,"Réglages du PC");
-        s.Dialog.Loaded += delegate { Load(s); };
-        s.Dialog.ShowDialog();
+        if (initial == null) s.Dialog.Loaded += delegate { Load(s); };
+        else RenderSettings(s,initial);
+        return s.Dialog;
     }
 }

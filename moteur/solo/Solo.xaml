@@ -174,13 +174,13 @@
           </Button>
           <TextBlock FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center">Options de Windows 11</TextBlock>
         </DockPanel>
-        <Button x:Name="Secondary" Style="{StaticResource Row}">
+        <Button x:Name="Secondary" Style="{StaticResource Row}" Visibility="Collapsed">
           <DockPanel>
             <Path x:Name="SecondaryIcon" Width="24" Style="{StaticResource Line}" Margin="0,0,8,0"/>
             <StackPanel><TextBlock x:Name="SecondaryText"/><TextBlock x:Name="SecondaryHint" Style="{StaticResource Hint}"/></StackPanel>
           </DockPanel>
         </Button>
-        <Button x:Name="Save" Style="{StaticResource Row}" AutomationProperties.Name="Sauvegarder la session">
+        <Button x:Name="Save" Style="{StaticResource Row}" Visibility="Collapsed" AutomationProperties.Name="Sauvegarder la session">
           <DockPanel>
             <Path Width="24" Style="{StaticResource Line}" Margin="0,0,8,0" Data="M1,1 H13 L17,5 V17 H1 Z M5,1 V7 H12 V1 M5,17 V11 H13 V17"/>
             <StackPanel><TextBlock>Sauvegarder la session</TextBlock><TextBlock Style="{StaticResource Hint}">Met le PC en veille et libère la mémoire.</TextBlock></StackPanel>

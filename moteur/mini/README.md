@@ -22,4 +22,4 @@ La compilation nécessite Windows x64, .NET Framework 4.8 et une machine déjà 
 
 La compilation intègre l’UUID du PC associé dans le binaire local. Conserve ce fichier et le dossier `work` hors du dépôt. Si l’association change, Mini refuse les commandes sur la nouvelle machine. Recompile uniquement si tu veux choisir intentionnellement cette nouvelle cible.
 
-L’option `-Verify` lance aussi une lecture du statut réel et génère cinq aperçus simulés dans `work\mini`. Elle ne démarre aucune machine. Les exécutables locaux ne sont pas signés et peuvent être bloqués par le contrôle des applications Windows.
+L’option `-Verify` teste les commandes simultanées et la reprise après une erreur, puis génère cinq aperçus dans `work\mini`. Elle simule les commandes sans interroger VirtualBox. L’option `-Stage` place la nouvelle version dans `work\mini\stage`. Les exécutables locaux ne sont pas signés et peuvent être bloqués par le contrôle des applications Windows.

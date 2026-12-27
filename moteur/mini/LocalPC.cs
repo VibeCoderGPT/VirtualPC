@@ -2,11 +2,58 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 internal static partial class LocalPC {
     public sealed class Target { public string uuid { get; set; } public string etat { get; set; } }
     public sealed class Result { public Target machine { get; set; } public string erreur { get; set; } }
+    internal sealed class Outcome { public string State, Warning; }
+
+    internal static string Label(string state) {
+        switch (state) {
+            case "poweroff": return "Éteint";
+            case "saved": return "En veille";
+            case "running": return "En marche";
+            case "paused": return "En pause";
+            case "aborted": return "Arrêt anormal";
+            case "starting": return "Démarrage…";
+            case "stopping": return "Arrêt en cours…";
+            case "saving": return "Sauvegarde en cours…";
+            case "restoring": return "Restauration en cours…";
+            default: return "Indisponible";
+        }
+    }
+
+    // Solo et Mini peuvent rester ouverts ensemble. Le partage en lecture du fichier
+    // d'association ne suffit pas à empêcher deux commandes d'écriture simultanées.
+    internal static T Exclusive<T>(Func<T> operation) {
+        using (var gate = new Mutex(false, @"Local\VirtualPC.Command." + Id)) {
+            bool acquired;
+            try { acquired = gate.WaitOne(0); }
+            catch (AbandonedMutexException) { acquired = true; }
+            if (!acquired) throw new InvalidOperationException("Une commande est déjà en cours sur ce PC. Attends qu’elle se termine.");
+            try { return operation(); }
+            finally { gate.ReleaseMutex(); }
+        }
+    }
+
+    internal static Outcome Execute(string command, Func<string,string> invoke) {
+        var result = new Outcome();
+        try {
+            result.State = command == "statut" ? invoke(command) : Exclusive(() => invoke(command));
+        } catch (Exception error) {
+            result.Warning = error is InvalidOperationException ? error.Message
+                : "Impossible de joindre le PC. Vérifie son association et actualise.";
+            // Une commande refusée n'implique pas que le PC est indisponible.
+            // Lire son état actuel une seule fois, sans répéter la commande.
+            if (command != "statut") {
+                try { result.State = invoke("statut"); }
+                catch (Exception) { result.State = null; }
+            }
+        }
+        return result;
+    }
 
     static string ReadCLI(string folder, string command) {
         string node = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
@@ -28,6 +75,8 @@ internal static partial class LocalPC {
                     ? result.erreur : "La commande n’a pas abouti. Actualise l’état du PC.");
             if (result.machine == null || !String.Equals(result.machine.uuid, Id, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Ce PC n’est pas le Windows 11 réservé à VirtualPC.");
+            if (String.IsNullOrWhiteSpace(result.machine.etat))
+                throw new InvalidOperationException("Le PC n’a pas renvoyé son état. Actualise pour réessayer.");
             return result.machine.etat;
         }
     }
