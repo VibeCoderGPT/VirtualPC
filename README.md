@@ -2,6 +2,8 @@
 
 Une télécommande Windows en français pour garder un deuxième PC à portée de main. VirtualPC s’appuie sur une installation locale de VirtualBox. Ce dépôt contient le code de l’interface, de la ligne de commande et du serveur MCP.
 
+La [version 1.0.1](docs/verification-1.0.1.md) est distribuée sous forme de sources. Les exécutables Solo et Mini se compilent localement après association du PC dédié. Ils intègrent son identifiant. Le contrôle des applications Windows peut empêcher l’exécution des versions non signées.
+
 ## Ouvrir Solo
 
 L’application principale est **VirtualPC.exe**. Lance-la puis sélectionne **Démarrer** ou **Reprendre** pour afficher Windows 11. Dans **Options → Personnaliser la fenêtre**, tu peux modifier le titre et l’icône du PC principal. **Options** donne aussi accès au lancement en arrière-plan et aux réglages du PC. **Nouveau PC** prépare une machine à partir d’un fichier ISO. Consulte le [guide Solo](moteur/solo/README.md) pour les instantanés et la compilation.
