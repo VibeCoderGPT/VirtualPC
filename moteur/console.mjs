@@ -83,8 +83,32 @@ export async function guestClick(id, { x, y }) {
 export async function keyboard(send, args) {
   if (!validKeyboard(args)) throw new VirtualPCError('Utilisez 1 à 200 caractères ASCII imprimables ou une touche autorisée.');
   if (args.texte) await send('keyboardputstring', args.texte);
-  if (args.touche) await send('keyboardputscancode', ...scan[args.touche]);
+  if (args.touche) {
+    try {
+      await send('keyboardputscancode', ...scan[args.touche]);
+    } catch (error) {
+      if (!args.texte) throw error;
+      throw new VirtualPCError('Texte déjà envoyé. Touche non confirmée. Vérifiez l’écran avant de réessayer.');
+    }
+  }
   return { caracteresEnvoyes: args.texte?.length || 0, touche: args.touche ?? null };
+}
+
+// Vérifier la structure des blocs avant d’annoncer une capture au client MCP.
+function completePng(image) {
+  if (!image.subarray(0, pngHeader.length).equals(pngHeader)) return false;
+  let data = false;
+  for (let start = pngHeader.length; start + 12 <= image.length;) {
+    const size = image.readUInt32BE(start);
+    const kind = image.toString('latin1', start + 4, start + 8);
+    const end = start + 12 + size;
+    if (end > image.length) return false;
+    if (start === pngHeader.length && (kind !== 'IHDR' || size !== 13)) return false;
+    if (kind === 'IDAT' && size > 0) data = true;
+    if (kind === 'IEND') return data && size === 0 && end === image.length;
+    start = end;
+  }
+  return false;
 }
 
 export async function capture(send) {
@@ -95,9 +119,7 @@ export async function capture(send) {
     const details = await stat(file);
     if (!details.isFile() || details.size > 12 * 1024 * 1024) throw new VirtualPCError('Taille de capture hors limite.');
     const image = await readFile(file);
-    if (image.length <= pngHeader.length || !image.subarray(0, pngHeader.length).equals(pngHeader)) {
-      throw new VirtualPCError('Capture PNG invalide.');
-    }
+    if (!completePng(image)) throw new VirtualPCError('Capture PNG incomplète ou invalide.');
     return { image };
   } finally {
     try {

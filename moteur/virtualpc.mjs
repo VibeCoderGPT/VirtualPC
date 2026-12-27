@@ -35,14 +35,17 @@ const labels = new Map([
 
 // Solo, Mini et la CLI ouvrent la même console. L'habillage est facultatif
 // et ne doit ni bloquer le lanceur ni rendre un démarrage réussi ambigu.
-function habillerFenetre() {
-  if (process.platform !== 'win32') return;
-  const app = fileURLToPath(new URL('../VirtualPC.exe', import.meta.url));
-  const child = spawn(app, ['--fenetre'], {
-    windowsHide: true, detached: true, stdio: 'ignore', shell: false
-  });
-  child.once('error', () => {}); // La CLI fonctionne aussi sans le lanceur compilé.
-  child.unref();
+function habillerFenetre(launch) {
+  try {
+    const app = fileURLToPath(new URL('../VirtualPC.exe', import.meta.url));
+    const child = launch(app, ['--fenetre'], {
+      windowsHide: true, detached: true, stdio: 'ignore', shell: false
+    });
+    child.once('error', () => {}); // Lanceur absent ou indisponible.
+    child.unref();
+  } catch {
+    // spawn peut aussi échouer avant de retourner un processus. La VM tourne déjà.
+  }
 }
 
 function describe(machine) {
@@ -65,18 +68,23 @@ function format(data) {
   return [data.message, data.machine && describe(data.machine), 'console' in data && rights].filter(Boolean).join('\n');
 }
 
-const argv = process.argv.slice(2);
-const json = argv.at(-1) === '--json' && argv.at(-2) !== '--texte';
-if (json) argv.pop();
-const [command, ...args] = argv;
-const perform = createEngine();
-try {
-  if (!command || ['-h', '--help', 'aide'].includes(command)) {
-    console.log(help);
-  } else if (command === 'mcp') {
-    if (args.length || json) throw new VirtualPCError('Utilisez mcp sans argument.');
-    await serve(perform);
-  } else {
+export async function runCli(argv, {
+  perform = createEngine(), launch = process.platform === 'win32' ? spawn : null, output = console
+} = {}) {
+  // Après --texte, la valeur littérale peut elle-même être "--json" ou "--texte".
+  const literal = argv[0] === 'clavier' && argv.length % 2 === 1 && argv.at(-2) === '--texte';
+  const json = argv.at(-1) === '--json' && !literal;
+  const [command, ...args] = json ? argv.slice(0, -1) : argv;
+  try {
+    if (!command || ['-h', '--help', 'aide'].includes(command)) {
+      output.log(json ? JSON.stringify({ aide: help }) : help);
+      return 0;
+    }
+    if (command === 'mcp') {
+      if (args.length || json) throw new VirtualPCError('Utilisez mcp sans argument.');
+      await serve(perform);
+      return 0;
+    }
     let data;
     if (command === 'clic') {
       if (args.length !== 2 || args.some(value => !/^\d{1,5}$/.test(value))) {
@@ -99,17 +107,23 @@ try {
         throw new VirtualPCError('Arguments invalides. Consultez virtualpc aide.');
       }
       data = await perform(command, args[0], { console: allowConsole });
-      if (command === 'ouvrir') habillerFenetre();
+      if (command === 'ouvrir' && launch) habillerFenetre(launch);
       if (command === 'ecran') {
         const capture = fileURLToPath(new URL('../work/moteur/capture-' + randomUUID() + '.png', import.meta.url));
         await writeFile(capture, data.image, { flag: 'wx', mode: 0o600 });
         data = { capture };
       }
     }
-    console.log(json ? JSON.stringify(data) : format(data));
+    output.log(json ? JSON.stringify(data) : format(data));
+    return 0;
+  } catch (error) {
+    const message = safeMessage(error);
+    output.error(json ? JSON.stringify({ erreur: message }) : message);
+    return 1;
   }
-} catch (error) {
-  const message = safeMessage(error);
-  console.error(json ? JSON.stringify({ erreur: message }) : message);
-  process.exitCode = 1;
+}
+
+// La comparaison de chemins couvre les versions de Node sans import.meta.main.
+if (import.meta.main ?? (process.argv[1]?.toLowerCase() === fileURLToPath(import.meta.url).toLowerCase())) {
+  process.exitCode = await runCli(process.argv.slice(2));
 }

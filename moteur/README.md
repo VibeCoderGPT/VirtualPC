@@ -47,6 +47,8 @@ Exemple de démarrage en arrière-plan, suivi de la consultation de l’état.
 
 L’option `--json` convient aux scripts. La CLI renvoie les erreurs sur le flux d’erreur avec le code de sortie 1. En cas de délai dépassé, vérifiez le statut avant toute nouvelle demande.
 
+Après un démarrage en fenêtre confirmé, la CLI demande à `VirtualPC.exe` d’appliquer le titre et l’icône choisis dans Solo. Si ce lanceur manque ou échoue, le PC reste ouvert dans VirtualBox et la commande conserve son résultat de démarrage. La commande `demarrer` n’ouvre aucun habillage.
+
 ## Écran, clavier et souris en option
 
 La console est désactivée par défaut. Pour l’autoriser sur une VM secondaire, ajoutez `--console` lors de son association.
@@ -76,6 +78,7 @@ Pour cliquer, consultez d’abord `virtualpc_ecran`. Utilisez les pixels de la c
 Le clic utilise l’API COM de VirtualBox 7.0 sous Windows, via Windows PowerShell. Il nécessite un seul écran actif, une origine à zéro et une souris virtuelle prenant en charge les positions absolues. Le moteur vérifie la résolution au moment de l’appel. Il refuse les coordonnées hors limites, demande uniquement une session partagée et la libère après chaque action. Il n’utilise pas la souris de l’hôte.
 
 - Le texte est limité à 200 caractères ASCII imprimables par appel. La disposition du clavier invité peut modifier les caractères obtenus. Évitez les mots de passe et les données sensibles, car le texte peut apparaître dans les journaux et la ligne de commande locale.
+- Si le texte est déjà envoyé mais que la touche suivante n’est pas confirmée, vérifiez l’écran avant tout nouvel essai pour éviter une double saisie.
 - La CLI `ecran` exporte une image dans `work/moteur`. Le serveur MCP renvoie l’image directement au client et supprime la capture temporaire. Le dossier de travail peut être synchronisé et le client peut conserver les images reçues.
 - Les frappes et les clics peuvent valider des actions. Utilisez une VM secondaire sans données personnelles. Les raccourcis de copie et de collage agissent dans la VM. Gardez le presse-papiers partagé désactivé pour éviter le transfert avec l’hôte. La console ne fournit aucun accès direct aux fichiers ni aucune commande de terminal intégrée.
 
@@ -95,9 +98,12 @@ Essayez « Vérifie le statut de mon poste secondaire » dans une session qui a 
 ## Limites
 
 - Le serveur échange uniquement sur l’entrée et la sortie standard. Il n’ouvre aucun port et n’installe aucun service permanent.
+- Le serveur traite une commande à la fois. Pendant ce temps, il répond au [ping MCP](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/ping) et accepte les [annulations](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation). Une annulation peut empêcher une action encore en attente. Une commande déjà transmise à VirtualBox peut se terminer malgré l’annulation.
 - Seule la CLI locale peut associer ou dissocier une machine. Aucun outil MCP ne permet de choisir sa cible.
 - Le démarrage reprend les réglages VirtualBox existants, y compris le réseau et les partages éventuels. Le module ne configure aucun mode d’isolation.
 - La suspension sur disque consomme de l’espace et rétablit une seule session au prochain démarrage. Elle ne crée aucun instantané indépendant.
+- Pendant que VirtualBox libère la fenêtre, le moteur maintient l’état de transition et relit le statut pendant six secondes au maximum entre les appels. Il ne relance jamais automatiquement une commande de modification. Si l’état reste incertain, utilise `statut` avant de réessayer.
+- Une demande de sauvegarde dans les trois premières secondes qui suivent une reprise en arrière-plan attend la fin de ce délai. Le moteur vérifie ensuite que la VM est toujours dans un état compatible.
 
 ## Vérification
 
@@ -105,6 +111,6 @@ Essayez « Vérifie le statut de mon poste secondaire » dans une session qui a 
 node --test moteur/virtualpc.test.mjs
 ```
 
-Les tests utilisent un moteur simulé et des fichiers temporaires dans `work/moteur`. Le test de transport lance le serveur réel et interroge son protocole sans envoyer d’action à VirtualBox. Le test de souris emploie des objets COM simulés sur Windows.
+Les tests utilisent un moteur simulé et des fichiers temporaires dans `work/moteur`. Le test de transport lance le serveur réel et interroge son protocole sans envoyer d’action à VirtualBox. Les tests simulent aussi le lancement de l’habillage, les interruptions de saisie, les captures incomplètes, les annulations et les objets COM de la souris sous Windows.
 
 Les commandes suivent le [manuel VBoxManage 7.0 d’Oracle](https://docs.oracle.com/en/virtualization/virtualbox/7.0/user/vboxmanage.html), sa [référence des codes clavier](https://aeb.win.tue.nl/linux/kbd/scancodes-1.html) et la [documentation de la souris virtuelle](https://download.virtualbox.org/virtualbox/7.0.22/SDKRef.pdf#page=311). Le serveur met en œuvre le [cycle d’initialisation MCP](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) et les [outils MCP](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { capture, checkMachineAllowed, guestClick, validClick, keyboard, VirtualPCError } from './console.mjs';
 
 const execute = promisify(execFile);
@@ -41,10 +42,15 @@ function uuid(value) {
   return value.toLowerCase();
 }
 
-function parseMachine(raw, id) {
+async function readConfig(path) {
+  // Windows PowerShell peut préfixer un JSON UTF-8 d’un marqueur d’ordre des octets.
+  return JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
+}
+
+function parseMachine(raw, id, session) {
   const fields = Object.create(null);
   for (const line of raw.split(/\r?\n/)) {
-    const match = /^(name|UUID|ostype|memory|cpus|VMState)=(?:"(.*)"|([0-9]+))$/.exec(line);
+    const match = /^(name|UUID|ostype|memory|cpus|VMState|SessionName|VMStateChangeTime)=(?:"(.*)"|([0-9]+))$/.exec(line);
     if (!match) continue;
     if (match[1] in fields) throw new VirtualPCError('Informations VirtualBox ambiguës.');
     fields[match[1]] = (match[2] ?? match[3]).replace(/\\(["\\])/g, '$1').replace(/[\x00-\x1F\x7F]/g, ' ');
@@ -52,6 +58,13 @@ function parseMachine(raw, id) {
   if (uuid(fields.UUID) !== id || !fields.name || !fields.VMState) {
     throw new VirtualPCError('Identité ou état de la machine non confirmé.');
   }
+  if (session) {
+    session.name = fields.SessionName;
+    session.changed = fields.VMStateChangeTime;
+  }
+  // VirtualBox 7 peut déjà afficher « saved » alors que Qt détient encore la session.
+  if (fields.SessionName && fields.VMState === 'saved') fields.VMState = 'saving';
+  if (fields.SessionName && fields.VMState === 'poweroff') fields.VMState = 'stopping';
   return {
     uuid: id, nom: fields.name, etat: fields.VMState, systeme: fields.ostype || null,
     memoireMio: Number(fields.memory) || null, processeurs: Number(fields.cpus) || null
@@ -60,12 +73,12 @@ function parseMachine(raw, id) {
 
 export function createEngine({
   run = vbox, file = new URL('./machine.json', import.meta.url),
-  protection = new URL('./protection.json', import.meta.url), click = guestClick
+  protection = new URL('./protection.json', import.meta.url), click = guestClick, sleep = delay
 } = {}) {
   async function verifyTarget(id) {
     let allowed;
     try {
-      const data = JSON.parse((await readFile(protection, 'utf8')).replace(/^\uFEFF/, ''));
+      const data = await readConfig(protection);
       allowed = uuid(data.uuid);
     } catch (error) {
       if (error.code === 'ENOENT') return;
@@ -76,7 +89,7 @@ export function createEngine({
 
   async function target() {
     try {
-      const data = JSON.parse(await readFile(file, 'utf8'));
+      const data = await readConfig(file);
       return { id: uuid(data.uuid), console: data.console === true };
     } catch (error) {
       if (error.code === 'ENOENT') return { id: null, console: false };
@@ -84,15 +97,47 @@ export function createEngine({
     }
   }
 
-  async function info(id) {
-    return parseMachine(await run(['showvminfo', id, '--machinereadable']), id);
+  async function info(id, session) {
+    return parseMachine(await run(['showvminfo', id, '--machinereadable']), id, session);
   }
 
-  async function list() {
+  async function awaitRelease(id, machine, signal) {
+    // Relire uniquement l’état, sans jamais répéter startvm ou savestate.
+    const end = Date.now() + 6000;
+    let failures = 0;
+    for (let n = 0; n < 25 && Date.now() < end; n++) {
+      if (machine && !['saving', 'stopping'].includes(machine.etat)) return machine;
+      if (machine || n > 0) await sleep(250, undefined, { signal });
+      try {
+        machine = await info(id);
+      } catch (error) {
+        // Qt peut disparaître entre le début et la fin de showvminfo.
+        if (++failures > 2) throw error;
+        machine = null;
+      }
+    }
+    if (!machine) throw new VirtualPCError('État temporairement indisponible. Actualisez le PC.');
+    return machine;
+  }
+
+  async function beforeSave(id, machine, session, signal) {
+    if (machine.etat !== 'running' || session.name !== 'headless' || !session.changed) return machine;
+    // Sur cet hôte, VBoxHeadless 7.0 a planté lors d’une sauvegarde 100 ms
+    // après la reprise. L’horodatage de VBoxManage est en UTC sans suffixe.
+    const age = Date.now() - Date.parse(session.changed.replace(/Z?$/, 'Z'));
+    if (age >= 0 && age < 3000) {
+      await sleep(3000 - age, undefined, { signal });
+      return info(id);
+    }
+    return machine;
+  }
+
+  async function list(signal) {
     const { id: selected } = await target();
     const raw = await run(['list', 'vms']);
     const machines = [];
     for (const line of raw.split(/\r?\n/)) {
+      signal?.throwIfAborted();
       if (!line.trim()) continue;
       const match = /^"(.*)"\s+\{([^}]+)\}\s*$/.exec(line);
       if (!match) throw new VirtualPCError('Inventaire VirtualBox incomplet.');
@@ -133,7 +178,8 @@ export function createEngine({
   }
 
   async function perform(command, arg, options = {}) {
-    if (command === 'liste') return list();
+    const { signal } = options;
+    if (command === 'liste') return list(signal);
     if (command === 'diagnostic') {
       const selected = await target();
       return { virtualbox: (await run(['--version'])).trim(), uuidAssocie: selected.id, console: selected.console };
@@ -155,6 +201,7 @@ export function createEngine({
         const selected = await target();
         if (selected.id !== id || !selected.console) throw new VirtualPCError('Accès à la console révoqué.');
         await verifyTarget(id);
+        signal?.throwIfAborted();
       };
       if (command === 'clic') {
         if (!validClick(arg)) throw new VirtualPCError('Deux coordonnées entières positives ou nulles sont requises.');
@@ -167,8 +214,11 @@ export function createEngine({
       };
       return command === 'ecran' ? capture(send) : keyboard(send, arg);
     }
-    const machine = await info(id);
+    const session = {};
+    let machine = await info(id, session);
     if (command === 'statut') return { machine, console: enabled };
+    if (transitions[command].mode) machine = await awaitRelease(id, machine, signal);
+    if (command === 'sauvegarder') machine = await beforeSave(id, machine, session, signal);
     checkMachineAllowed(machine);
     const action = transitions[command];
     if (!action.from.includes(machine.etat)) {
@@ -177,11 +227,12 @@ export function createEngine({
     // Ne pas agir si la sélection a changé pendant l’interrogation de VirtualBox.
     if ((await target()).id !== id) throw new VirtualPCError('Association modifiée. Vérifiez le statut.');
     await verifyTarget(id);
+    signal?.throwIfAborted();
     const args = action.mode ? ['startvm', id, '--type', action.mode] : ['controlvm', id, action.control];
     await run(args);
     let after;
     try {
-      after = await info(id);
+      after = command === 'sauvegarder' ? await awaitRelease(id, null, signal) : await info(id);
     } catch {
       throw new VirtualPCError('Commande transmise, état final inconnu. Vérifiez la machine avant de réessayer.');
     }

@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile, stat, unlink } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createEngine } from './vbox.mjs';
-import { createSession } from './mcp.mjs';
+import { createSession, serve } from './mcp.mjs';
+import { runCli } from './virtualpc.mjs';
 
 const id = randomUUID();
 const other = randomUUID();
@@ -13,14 +16,14 @@ const info = ['showvminfo', id, '--machinereadable'];
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 
 // Seule cette imitation reçoit des commandes VirtualBox.
-async function fake(t) {
+async function fake(t, options = {}) {
   const folder = new URL('../work/moteur/', import.meta.url);
   await mkdir(folder, { recursive: true });
   const file = new URL(randomUUID() + '.json', folder);
   const protection = new URL(randomUUID() + '.json', folder);
   const calls = [];
   const vbox = { state: 'poweroff', id, file, protection, calls, clicks: [], name: 'Poste privé' };
-  vbox.perform = createEngine({ file, protection, click: async (machineId, { x, y }) => {
+  vbox.perform = createEngine({ file, protection, ...options, click: async (machineId, { x, y }) => {
     vbox.clicks.push({ machineId, x, y });
     return { clic: true, x, y, largeur: 800, hauteur: 600 };
   }, run: async args => {
@@ -30,7 +33,7 @@ async function fake(t) {
     if (args[0] === 'showvminfo') {
       if (args[1] !== id) throw new Error('Erreur contenant un chemin privé.');
       if (vbox.onInfo) await vbox.onInfo();
-      return ['name="' + vbox.name + '"', 'UUID="' + vbox.id + '"', 'VMState="' + vbox.state + '"',
+      return ['name="' + vbox.name + '"', 'UUID="' + vbox.id + '"', 'VMState="' + vbox.state + '"', vbox.session || '',
         'memory=4096', 'cpus=3', 'ostype="Système (64-bit)"', 'CfgFile="chemin privé"'].join('\r\n');
     }
     assert.equal(args[1], id);
@@ -38,11 +41,14 @@ async function fake(t) {
     assert.equal(args[0], 'controlvm');
     if (args[2] === 'screenshotpng') {
       vbox.lastFile = args[3];
-      await writeFile(args[3], png, { flag: 'wx' });
+      await writeFile(args[3], vbox.image ?? png, { flag: 'wx' });
       if (vbox.captureError) throw new Error('Erreur test');
       return '';
     }
-    if (args[2].startsWith('keyboard')) return '';
+    if (args[2].startsWith('keyboard')) {
+      if (args[2] === 'keyboardputscancode' && vbox.keyError) throw new Error('Erreur privée');
+      return '';
+    }
     vbox.state = ({ pause: 'paused', resume: 'running', savestate: 'saved' })[args[2]];
     return '';
   }});
@@ -50,6 +56,117 @@ async function fake(t) {
   t.after(() => unlink(protection).catch(error => { if (error.code !== 'ENOENT') throw error; }));
   return vbox;
 }
+
+function simulateCli(perform, launch = null) {
+  const logs = [], errors = [];
+  const output = { log: message => logs.push(message), error: message => errors.push(message) };
+  return { logs, errors, run: (...args) => runCli(args, { perform, output, launch }) };
+}
+
+test('veille puis reprise immédiate, attendre la libération de la session sans renvoyer de commande', async t => {
+  let waits = 0;
+  const v = await fake(t, { sleep: async () => { if (++waits === 2) v.session = ''; } });
+  await v.perform('associer', id);
+  v.state = 'running';
+  v.session = 'SessionName="GUI/Qt"';
+  assert.equal((await v.perform('sauvegarder')).machine.etat, 'saved');
+  assert.equal(waits, 2);
+  assert.equal((await v.perform('demarrer')).machine.etat, 'running');
+  assert.equal(v.calls.filter(a => a[0] === 'controlvm').length, 1);
+  assert.equal(v.calls.filter(a => a[0] === 'startvm').length, 1);
+});
+
+test('une session encore occupée reste en transition et interdit le démarrage', async t => {
+  const v = await fake(t, { sleep: async () => {} });
+  await v.perform('associer', id);
+  v.state = 'saved';
+  v.session = 'SessionName="GUI/Qt"';
+  assert.equal((await v.perform('statut')).machine.etat, 'saving');
+  await assert.rejects(v.perform('ouvrir'), /indisponible/);
+  assert.equal(v.calls.filter(a => a[0] === 'startvm').length, 0);
+});
+
+test('une lecture interrompue à la fermeture de Qt ne répète pas la sauvegarde', async t => {
+  const v = await fake(t, { sleep: async () => {} });
+  await v.perform('associer', id);
+  v.state = 'running';
+  let reads = 0;
+  v.onInfo = () => {
+    if (v.state !== 'saved') return;
+    if (++reads === 1) v.session = 'SessionName="GUI/Qt"';
+    if (reads === 2) throw new Error('Lecture temporairement indisponible');
+    if (reads === 3) v.session = '';
+  };
+  assert.equal((await v.perform('sauvegarder')).machine.etat, 'saved');
+  assert.equal(reads, 3);
+  assert.equal(v.calls.filter(a => a[0] === 'controlvm').length, 1);
+});
+
+test('après démarrage en arrière-plan, relire l’état avant une sauvegarde immédiate', async t => {
+  let waits = 0;
+  const v = await fake(t, { sleep: async ms => { assert(ms > 0 && ms <= 3000); waits++; v.state = 'poweroff'; } });
+  await v.perform('associer', id);
+  v.state = 'running';
+  v.session = 'SessionName="headless"\r\nVMStateChangeTime="' + new Date().toISOString().replace('Z','000000') + '"';
+  await assert.rejects(v.perform('sauvegarder'), /indisponible/);
+  assert.equal(waits, 1);
+  assert.equal(v.calls.filter(a => a[0] === 'controlvm').length, 0);
+});
+
+test('CLI ouvrir reste un succès si le lanceur facultatif échoue immédiatement ou en différé', async t => {
+  for (const mode of ['synchrone', 'asynchrone', 'disponible']) {
+    const v = await fake(t);
+    await v.perform('associer', id);
+    const child = new EventEmitter();
+    const starts = [];
+    let detached = false;
+    child.unref = () => { detached = true; };
+    const cli = simulateCli(v.perform, (exe, args, options) => {
+      starts.push({ exe, args, options, state: v.state });
+      if (mode === 'synchrone') throw new Error('Lanceur indisponible');
+      return child;
+    });
+    assert.equal(await cli.run('ouvrir', '--json'), 0);
+    if (mode === 'asynchrone') child.emit('error', new Error('Lanceur absent'));
+    assert.equal(starts.length, 1);
+    assert.match(starts[0].exe, /[\\/]VirtualPC\.exe$/);
+    assert.equal(starts[0].state, 'running');
+    assert.deepEqual(starts[0].args, ['--fenetre']);
+    assert.deepEqual(starts[0].options, { shell: false, windowsHide: true, detached: true, stdio: 'ignore' });
+    assert.equal(detached, mode !== 'synchrone');
+    assert.equal(JSON.parse(cli.logs[0]).machine.etat, 'running');
+    assert.deepEqual(cli.errors, []);
+    assert.equal(await cli.run('ouvrir', '--json'), 1);
+    assert.match(JSON.parse(cli.errors[0]).erreur, /indisponible/);
+    assert.equal(starts.length, 1);
+    assert.equal(v.calls.filter(args => args[0] === 'startvm').length, 1);
+  }
+});
+
+test('CLI en arrière-plan sans habillage, aide JSON et texte ressemblant à une option', async t => {
+  const v = await fake(t);
+  await v.perform('associer', id, { console: true });
+  let launches = 0;
+  const cli = simulateCli(v.perform, () => { launches++; });
+  assert.equal(await cli.run('aide', '--json'), 0);
+  assert.match(JSON.parse(cli.logs[0]).aide, /VirtualPC/);
+  assert.equal(await cli.run('demarrer', '--json'), 0);
+  for (const literal of ['--texte', '--json']) {
+    assert.equal(await cli.run('clavier', '--texte', literal, '--json'), 0);
+    assert.equal(JSON.parse(cli.logs.at(-1)).caracteresEnvoyes, literal.length);
+    assert.deepEqual(v.calls.at(-1), ['controlvm', id, 'keyboardputstring', literal]);
+  }
+  assert.equal(await cli.run('clavier', '--texte', '--json'), 0);
+  assert.equal(v.calls.at(-1).at(-1), '--json');
+  assert.equal(launches, 0);
+});
+
+test('les JSON UTF-8 produits par Windows avec marqueur sont lisibles', async t => {
+  const v = await fake(t);
+  await writeFile(v.protection, '\uFEFF' + JSON.stringify({ uuid: id }));
+  await writeFile(v.file, '\uFEFF' + JSON.stringify({ uuid: id, console: true }));
+  assert.equal((await v.perform('statut')).console, true);
+});
 
 test('lecture, inventaire partiel et filtrage des données privées', async t => {
   const { perform } = await fake(t);
@@ -114,6 +231,46 @@ const initialize = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo
 const rpc = (method, params, id = 1) => JSON.stringify({ jsonrpc: '2.0', id, method, params });
 const initialized = '{"jsonrpc":"2.0","method":"notifications/initialized"}';
 const invoke = (name, args) => rpc('tools/call', { name: 'virtualpc_' + name, arguments: args });
+
+test('MCP répond au ping et annule une commande en attente pendant une opération longue',
+  { timeout: 5000 }, async () => {
+    const input = new PassThrough(), output = new PassThrough();
+    const calls = [], messages = [];
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    const session = serve(async name => {
+      calls.push(name);
+      await pending;
+      return { termine: true };
+    }, input, output);
+    output.on('data', line => messages.push(JSON.parse(line)));
+    const write = line => input.write(line + '\n');
+    write(rpc('initialize', initialize));
+    write(initialized);
+    write(rpc('tools/call', { name: 'virtualpc_liste' }, 2));
+    write(rpc('tools/call', { name: 'virtualpc_pause' }, 3));
+    write('{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}');
+    write(rpc('ping', {}, 4));
+    while (!messages.some(msg => msg.id === 4)) await once(output, 'data');
+    assert.deepEqual(messages.map(msg => msg.id), [1, 4]);
+    assert.deepEqual(calls, ['liste']);
+    input.end();
+    release();
+    await session;
+    assert.deepEqual(messages.map(msg => msg.id), [1, 4, 2]);
+    assert.deepEqual(calls, ['liste']);
+  });
+
+test('MCP annule pendant le contrôle préalable sans envoyer de commande à la VM', async t => {
+  const v = await fake(t);
+  await v.perform('associer', id);
+  const request = createSession(v.perform);
+  await request(rpc('initialize', initialize));
+  await request(initialized);
+  v.onInfo = () => request('{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}');
+  assert.equal(await request(invoke('demarrer')), undefined);
+  assert.ok(v.calls.every(args => args[0] === 'showvminfo'));
+});
 
 test('MCP refuse toute sélection de machine et tout argument non déclaré', async t => {
   const v = await fake(t);
@@ -244,6 +401,12 @@ test('MCP transmet un PNG en mémoire et nettoie chaque capture même en erreur'
   assert.equal(issue.result.isError, true);
   assert.notEqual(first, v.lastFile);
   await assert.rejects(stat(v.lastFile), { code: 'ENOENT' });
+  v.captureError = false;
+  v.image = png.subarray(0, png.length - 1);
+  const truncated = await request(invoke('ecran', {}));
+  assert.equal(truncated.result.isError, true);
+  assert.match(truncated.result.content[0].text, /PNG incomplète/);
+  await assert.rejects(stat(v.lastFile), { code: 'ENOENT' });
 });
 
 test('MCP accepte uniquement texte ASCII imprimable limité et touches nommées', async t => {
@@ -264,4 +427,9 @@ test('MCP accepte uniquement texte ASCII imprimable limité et touches nommées'
     info, ['controlvm', id, 'keyboardputstring', 'Salut toi'],
     info, ['controlvm', id, 'keyboardputscancode', 'e0', '4b', 'e0', 'cb']
   ]);
+  v.keyError = true;
+  const partial = await request(invoke('clavier', { texte: 'Ne pas recopier', touche: 'entree' }));
+  assert.equal(partial.result.isError, true);
+  assert.match(partial.result.content[0].text, /Texte déjà envoyé/);
+  assert.doesNotMatch(partial.result.content[0].text, /Erreur privée|Ne pas recopier/);
 });
